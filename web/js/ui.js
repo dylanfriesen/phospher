@@ -249,7 +249,7 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
             S({ key: 'trigSource', label: 'Source', options: [['mid', 'Mid'], ['l', 'CH1'], ['r', 'CH2']] }),
             S({ key: 'trigSlope', label: 'Slope', options: [['rise', '↗ Rise'], ['fall', '↘ Fall']] }),
             S({ key: 'trigMode', label: 'Mode', options: [['auto', 'Auto', 'Free-runs when nothing triggers'], ['normal', 'Normal', 'Only sweeps on a trigger']] })))),
-      section('Polar', row(K({ key: 'symmetry', label: 'Symmetry', min: 1, max: 8, step: 1, fmt: (v) => `${Math.round(v)}×` }), K({ key: 'echo', label: 'Echo', min: 0, max: 1, fmt: (v) => (v ? `${Math.ceil(v * 4 - 1e-6)} · ${Math.round(v * 100)}%` : 'Off'), tip: 'Older copies of the waveform as rings spreading outward' }))),
+      section('Polar', S({ key: 'echoMode', label: 'Echo rings', options: [['hits', 'On hits', 'A ring bursts out on each big hit'], ['steady', 'Steady', 'Older waveforms as fixed rings']] }), row(K({ key: 'symmetry', label: 'Symmetry', min: 1, max: 8, step: 1, fmt: (v) => `${Math.round(v)}×` }), K({ key: 'echo', label: 'Echo', min: 0, max: 1, fmt: (v) => (v ? `${Math.round(v * 100)}%` : 'Off'), tip: 'Rings that burst out on big hits (or steady rings of older waveforms)' }), K({ key: 'hitSense', label: 'Hit sense', min: 0, max: 1, fmt: (v) => `${Math.round(v * 100)}%`, tip: 'How easily a hit fires a ring' }))),
       tip('The timebase drives Sweep; Polar uses the same window and trigger.'),
     ],
 
@@ -259,7 +259,7 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
         xy: () => [btns(L({ key: 'rotate', label: 'Goniometer (M/S)', tip: 'Mono shows as a vertical line' }))],
         phase: () => [row(K({ key: 'tau', label: 'Delay', min: 1, max: 480, log: true, step: 1, fmt: (v) => `${((v / sampleRate()) * 1000).toFixed(2)} ms` }))],
         sweep: () => [tip('Time/div, trigger and dual trace are on the Timebase tab.')],
-        polar: () => [row(K({ key: 'symmetry', label: 'Symmetry', min: 1, max: 8, step: 1, fmt: (v) => `${Math.round(v)}×` }), K({ key: 'echo', label: 'Echo', min: 0, max: 1, fmt: (v) => (v ? `${Math.ceil(v * 4 - 1e-6)} · ${Math.round(v * 100)}%` : 'Off'), tip: 'Older copies of the waveform as rings spreading outward' }), K({ key: 'timeDiv', label: 'Window', min: 0.3, max: 20, log: true, fmt: (v) => `${(v * 10).toFixed(v < 1 ? 1 : 0)} ms` }))],
+        polar: () => [S({ key: 'echoMode', label: 'Echo rings', options: [['hits', 'On hits', 'A ring bursts out on each big hit'], ['steady', 'Steady', 'Older waveforms as fixed rings']] }), row(K({ key: 'symmetry', label: 'Symmetry', min: 1, max: 8, step: 1, fmt: (v) => `${Math.round(v)}×` }), K({ key: 'echo', label: 'Echo', min: 0, max: 1, fmt: (v) => (v ? `${Math.round(v * 100)}%` : 'Off'), tip: 'Rings that burst out on big hits (or steady rings of older waveforms)' }), K({ key: 'hitSense', label: 'Hit sense', min: 0, max: 1, fmt: (v) => `${Math.round(v * 100)}%`, tip: 'How easily a hit fires a ring' }), K({ key: 'timeDiv', label: 'Window', min: 0.3, max: 20, log: true, fmt: (v) => `${(v * 10).toFixed(v < 1 ? 1 : 0)} ms` }))],
         cover: () => [
           S({ key: 'coverStyle', label: 'Style (C)', options: [['lines', 'Lines'], ['spiral', 'Spiral scan']] }),
           grid(

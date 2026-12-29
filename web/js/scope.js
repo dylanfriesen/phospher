@@ -244,7 +244,14 @@ export class ScopeEngine {
           const per = Math.min(W, Math.ceil(16000 / sym));
           // Echo: up to four older copies as rings spreading outward. Each is drawn with fewer
           // points, so its beam moves faster and burns dimmer, the way older ripples fade.
-          const echoes = Math.ceil(clamp(s.echo || 0, 0, 1) * 4 - 1e-6);
+          const onHits = s.echoMode !== 'steady';
+          const echoes = onHits ? 0 : Math.ceil(clamp(s.echo || 0, 0, 1) * 4 - 1e-6);
+          // On hits: the shape punches out for a moment (decays in about 150 ms).
+          if (onHits && bands.hit > 0 && s.echo > 0) {
+            this.kick = Math.max(this.kickNow(now), bands.hit);
+            this.kickAt = now;
+          }
+          const punch = onHits && s.echo > 0 ? 1 + 0.12 * this.kickNow(now) * (0.5 + s.echo) : 1;
           const o = this.room((sym * (per + 1) + 2) * (1 + echoes));
           const rot = now * 0.12;
           // The window starts at a zero crossing but ends anywhere, which left a hard radial seam.
@@ -272,7 +279,7 @@ export class ScopeEngine {
               }
               v *= 0.5 * g;
               const ang = rot + e * 0.07 + ((p + k / per) * TAU) / sym;
-              const r = (0.58 + clamp(v * 0.36, -0.5, 0.62)) * grow;
+              const r = (0.58 + clamp(v * 0.36, -0.5, 0.62)) * grow * punch;
               put(o, r * Math.cos(ang), r * Math.sin(ang));
             }
           }
@@ -302,6 +309,47 @@ export class ScopeEngine {
       }
     }
 
+    // Hit rings (Polar, echo on hits): snapshot the shape on each hit, then let each copy burst
+    // outward with an ease-out and fade. Harder hits travel further and last longer.
+    let extras = null;
+    if (mode === 'polar' && s.echoMode !== 'steady' && s.echo > 0) {
+      const R = this.ripples || (this.ripples = []);
+      if (bands.hit > 0 && count > 2) {
+        const n = Math.ceil(count / 2);
+        const pts = new Float32Array(n * 2);
+        for (let i = 0, j = 0; i < count; i += 2, j++) {
+          pts[j * 2] = this.out[i * 2];
+          pts[j * 2 + 1] = this.out[i * 2 + 1];
+        }
+        R.push({ pts, buf: new Float32Array(n * 2), n, t0: now, hit: bands.hit, spin: Math.random() < 0.5 ? -1 : 1 });
+        const max = 1 + Math.ceil(s.echo * 5);
+        while (R.length > max) R.shift();
+      }
+      extras = [];
+      const px = s.ch1Pos, py = s.ch2Pos;
+      for (let k = R.length - 1; k >= 0; k--) {
+        const rp = R[k];
+        const life = (0.5 + 0.8 * s.echo) * (0.7 + 0.5 * rp.hit);
+        const t = (now - rp.t0) / life;
+        if (t >= 1) {
+          R.splice(k, 1);
+          continue;
+        }
+        const e = 1 - Math.pow(1 - t, 3); // fast burst, slow settle
+        const grow = 1 + (0.22 + 0.7 * s.echo) * (0.45 + 0.55 * rp.hit) * e;
+        const ang = rp.spin * 0.12 * e;
+        const c = Math.cos(ang) * grow, sn = Math.sin(ang) * grow;
+        const src = rp.pts, dst = rp.buf;
+        for (let i = 0; i < rp.n; i++) {
+          const x = src[i * 2] - px, y = src[i * 2 + 1] - py;
+          // Rings may sail past the screen edge as they fade (the main trace is clamped tighter).
+          dst[i * 2] = clamp(x * c - y * sn + px, -2.6, 2.6);
+          dst[i * 2 + 1] = clamp(x * sn + y * c + py, -2.6, 2.6);
+        }
+        extras.push({ points: dst, count: rp.n, fade: Math.pow(1 - t, 2) * (0.55 + 0.75 * rp.hit) });
+      }
+    }
+
     // Mean segment length (scope units), clamped so blanked jumps don't skew exposure.
     let seg = 0, segs = 0;
     const o = this.out;
@@ -313,6 +361,12 @@ export class ScopeEngine {
       seg += Math.min(d, 0.04);
       segs++;
     }
-    return { count, square, meanSeg: segs ? seg / segs : 0, points: this.out };
+    const flash = mode === 'polar' && s.echoMode !== 'steady' && s.echo > 0 ? this.kickNow(now) : 0;
+    return { count, square, meanSeg: segs ? seg / segs : 0, points: this.out, extras, flash };
+  }
+
+  /** The current hit punch, decaying from the last hit (0..1). */
+  kickNow(now) {
+    return (this.kick || 0) * Math.exp(-(now - (this.kickAt || 0)) * 7);
   }
 }

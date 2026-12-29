@@ -862,7 +862,7 @@ function loop(now) {
 
   if (source === 'demo' && !audio.active) demo.generate(buf, dt);
   autoTick(dt);
-  const bands = source === 'demo' && !audio.active ? demo.bands : audio.update(dt);
+  const bands = source === 'demo' && !audio.active ? demo.bands : audio.update(dt, settings.hitSense);
 
   const t = nowS();
   const results = engine.frame(dt, settings, cover, bands, t, plan.map((p, i) => ({ mode: p.mode, divs: rects[i].div[0] })));
@@ -879,8 +879,15 @@ function loop(now) {
     segSmooth[i] = lerp(segSmooth[i] ?? segPx, segPx, 1 - Math.exp(-dt * 6));
     const side = plan[i].side ? 0.85 : 1;
     const intensity = (side * settings.intensity * 0.55 * segSmooth[i] * (1 - decay)) / (2.5 * sigma);
-    return { points: res.points, count: res.count, scale, intensity, screen: i, lref: segSmooth[i] };
+    // A hit flashes the main shape brighter for a moment.
+    return { points: res.points, count: res.count, scale, intensity: intensity * (1 + 0.9 * (res.flash || 0)), screen: i, lref: segSmooth[i], extras: res.extras };
   });
+  // Hit rings ride along as extra traces on the same screen, each at its own fading brightness.
+  for (const tr of [...traces]) {
+    for (const x of tr.extras || []) {
+      traces.push({ points: x.points, count: frozen ? 0 : x.count, scale: tr.scale, intensity: tr.intensity * 1.35 * x.fade, screen: tr.screen, lref: tr.lref });
+    }
+  }
 
   renderer.render({
     traces,

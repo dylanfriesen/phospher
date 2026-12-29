@@ -87,5 +87,9 @@ export class Demo {
     const pulse = Math.exp(-((this.t * 1.6) % 1) * 7);
     this.bands.bass = 0.3 + 0.5 * pulse;
     this.bands.beat = pulse > 0.85 ? 1 : this.bands.beat * Math.pow(0.02, dt);
+    // A "hit" on each heartbeat, harder on every fourth, so the echo rings can be tried without music.
+    const beatN = Math.floor(this.t * 1.6);
+    this.bands.hit = beatN !== this.lastBeatN ? (beatN % 4 === 0 ? 1 : 0.55) : 0;
+    this.lastBeatN = beatN;
   }
 }

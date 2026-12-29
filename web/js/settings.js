@@ -46,7 +46,9 @@ export const DEFAULTS = Object.freeze({
   timeDiv: 2,
   dual: false,
   symmetry: 1,
-  echo: 0, // Polar: rings of the waveform from earlier, spreading outward, 0..1
+  echo: 0, // Polar echo amount, 0..1 (0 = off)
+  echoMode: 'hits', // hits: rings burst out on each big hit; steady: older waveforms as fixed rings
+  hitSense: 0.5, // how easily a hit fires, 0..1
   detail: 0.55,
   wobble: 0.3,
   pulse: 0.6,
@@ -92,6 +94,7 @@ function load() {
       trigSource: ['mid', 'l', 'r'],
       trigSlope: ['rise', 'fall'],
       trigMode: ['auto', 'normal'],
+      echoMode: ['hits', 'steady'],
     };
     for (const [k, ok] of Object.entries(choices)) if (out[k] && !ok.includes(out[k])) delete out[k];
     if (out.smooth && ![1, 2, 4, 8].includes(out.smooth)) delete out.smooth;

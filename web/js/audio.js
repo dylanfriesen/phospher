@@ -196,7 +196,7 @@ export class AudioInput extends EventTarget {
     tap.port.onmessage = (e) => this.buf.write(e.data.l, e.data.r);
     const an = ctx.createAnalyser();
     an.fftSize = 2048;
-    an.smoothingTimeConstant = 0.5;
+    an.smoothingTimeConstant = 0.25; // low, so onsets stay sharp
     // The tap must reach the destination to be pulled, but we never play the capture back.
     const mute = ctx.createGain();
     mute.gain.value = 0;
@@ -238,9 +238,14 @@ export class AudioInput extends EventTarget {
     if (!quiet) this.buf.reset();
   }
 
-  /** Low-band energy and a beat impulse, for the album-art mode's pulse. */
-  update(dt) {
+  /**
+   * Low-band energy, a beat impulse (album-art pulse) and `hit`: the strength (0..1) of a
+   * sudden onset this frame, from spectral flux, i.e. how much the kick and snare bands
+   * jumped since the last frame, against a running average. `sense` 0..1 lowers the bar.
+   */
+  update(dt, sense = 0.5) {
     const b = this.bands;
+    b.hit = 0;
     if (!this.nodes) {
       b.bass *= 0.9;
       b.beat *= 0.85;
@@ -262,6 +267,26 @@ export class AudioInput extends EventTarget {
       b.beat *= Math.pow(0.02, dt);
     }
     b.bass = bass;
+
+    // Onsets: positive change per bin, kick band (30-200 Hz) plus half the snare crack (2-6 kHz).
+    const f = this.freq, prev = this.prevFreq || (this.prevFreq = new Uint8Array(f.length));
+    const k0 = Math.max(1, Math.floor(30 / binHz)), k1 = Math.ceil(200 / binHz);
+    const s0 = Math.floor(2000 / binHz), s1 = Math.min(f.length - 1, Math.ceil(6000 / binHz));
+    let flux = 0;
+    for (let i = k0; i <= k1; i++) flux += Math.max(0, f[i] - prev[i]);
+    flux /= (k1 - k0 + 1) * 255;
+    let snare = 0;
+    for (let i = s0; i <= s1; i++) snare += Math.max(0, f[i] - prev[i]);
+    flux += (0.5 * snare) / ((s1 - s0 + 1) * 255);
+    prev.set(f);
+    const avg = (this.fluxAvg ??= flux);
+    const ratio = flux / Math.max(avg, 0.004);
+    const bar = 2.6 - 1.4 * sense; // how far above normal a hit has to jump
+    if (ratio > bar && flux > 0.012 + 0.02 * (1 - sense) && now - (this.lastHit || 0) > 120) {
+      b.hit = Math.min(1, (ratio - bar) / 3 + 0.35);
+      this.lastHit = now;
+    }
+    this.fluxAvg = avg + (flux - avg) * Math.min(1, dt * 2.5);
     return b;
   }
 }
