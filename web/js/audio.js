@@ -78,7 +78,12 @@ export class AudioInput extends EventTarget {
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AC({ latencyHint: 'interactive' });
-      this.ready = this.ctx.audioWorklet.addModule('/js/tap-worklet.js');
+    }
+    if (!this.ready) {
+      this.ready = this.ctx.audioWorklet.addModule('/js/tap-worklet.js').catch((e) => {
+        this.ready = null; // let the next attempt retry
+        throw new Error(`Could not start the audio tap (${e?.message || e}).`);
+      });
     }
     return this.ctx;
   }

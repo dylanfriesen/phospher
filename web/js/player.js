@@ -2,7 +2,7 @@
 // other Spotify Connect device, behind one interface.
 
 import { api } from './api.js';
-import { getToken } from './auth.js';
+import { getToken, isLoggedIn } from './auth.js';
 import { clamp } from './util.js';
 
 const emptyState = () => ({
@@ -120,11 +120,17 @@ export class Player extends EventTarget {
 
   async poll() {
     clearTimeout(this.timer);
+    if (!isLoggedIn()) return; // session ended: stop polling
     try {
       const d = await api('/me/player', { query: { additional_types: 'episode' } });
       if (!d || !d.device) {
-        if (!this.isLocal) this.set({ ...emptyState(), volume: this.state.volume });
-      } else this.applyRemote(d);
+        // Spotify briefly reports "no device" during transfers; clear only if it persists.
+        this.empties = (this.empties || 0) + 1;
+        if (this.empties >= 2 && !this.isLocal) this.set({ ...emptyState(), volume: this.state.volume });
+      } else {
+        this.empties = 0;
+        this.applyRemote(d);
+      }
     } catch (e) {
       if (e.status !== 401) console.warn('poll', e);
     }
@@ -160,7 +166,9 @@ export class Player extends EventTarget {
     const p = new window.Spotify.Player({
       name,
       getOAuthToken: (cb) => {
-        getToken().then(cb).catch(() => {});
+        getToken()
+          .then(cb)
+          .catch((e) => this.emit('error', new Error(`Spotify session problem: ${e.message}`)));
       },
       volume: this.state.volume ?? 0.7,
     });

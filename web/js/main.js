@@ -51,18 +51,25 @@ const artCache = new Map();
 const pathCache = new Map();
 let brandPath = null;
 
+function remember(map, key, value, cap) {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > cap) map.delete(map.keys().next().value);
+  return value;
+}
+
 function getArt(url) {
   if (!url) return Promise.resolve(null);
-  if (!artCache.has(url)) artCache.set(url, loadArt(url).catch(() => null));
-  return artCache.get(url);
+  const hit = artCache.get(url);
+  return hit ? remember(artCache, url, hit, 40) : remember(artCache, url, loadArt(url).catch(() => null), 40);
 }
 
 async function getArtPath(url) {
   const art = await getArt(url);
   if (!art) return null;
   const key = `${url}|${settings.detail.toFixed(2)}`;
-  if (!pathCache.has(key)) pathCache.set(key, tracePath(art.data, { detail: settings.detail, points: cover.N }));
-  return pathCache.get(key);
+  const hit = pathCache.get(key);
+  return remember(pathCache, key, hit || tracePath(art.data, { detail: settings.detail, points: cover.N }), 40);
 }
 
 function brand() {
@@ -182,7 +189,10 @@ onChange((key) => {
     renderer?.clear();
   }
   if (key === 'tint') applyTint();
-  if (key === 'detail') retrace();
+  if (key === 'detail') {
+    pathCache.clear();
+    retrace();
+  }
 });
 
 const retrace = debounce(() => {
@@ -299,6 +309,8 @@ el.bar.addEventListener('pointerup', (e) => {
   seeking = null;
   player.seek(f * player.state.duration);
 });
+el.bar.addEventListener('pointercancel', () => (seeking = null));
+el.bar.addEventListener('lostpointercapture', () => (seeking = null));
 el.bar.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowRight') player.seek(player.position + 5000);
   if (e.key === 'ArrowLeft') player.seek(player.position - 5000);
@@ -445,6 +457,7 @@ document.addEventListener('keydown', (e) => {
 function showWelcome() {
   $('#welcome').hidden = false;
   body.classList.remove('authed');
+  renderTrack();
 }
 
 $('#btn-login').addEventListener('click', () => auth.login().catch((e) => toast(e.message, { kind: 'error' })));
@@ -472,8 +485,9 @@ async function startSpotify() {
   try {
     me = await api('/me');
   } catch (e) {
-    if (e.status === 401 || e.status === 400) {
+    if (e.status === 401 || e.status === 400 || !auth.isLoggedIn()) {
       auth.logout();
+      body.classList.remove('authed');
       showWelcome();
       return;
     }

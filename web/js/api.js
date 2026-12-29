@@ -14,7 +14,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function api(path, { method = 'GET', body, query, retry = true } = {}) {
+export async function api(path, { method = 'GET', body, query, retry401 = true, retry429 = true } = {}) {
   const url = new URL(path.startsWith('http') ? path : BASE + path);
   if (query) for (const [k, v] of Object.entries(query)) if (v != null) url.searchParams.set(k, String(v));
 
@@ -23,14 +23,14 @@ export async function api(path, { method = 'GET', body, query, retry = true } = 
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const res = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
 
-  if (res.status === 401 && retry) {
+  if (res.status === 401 && retry401) {
     await refresh();
-    return api(path, { method, body, query, retry: false });
+    return api(path, { method, body, query, retry401: false, retry429 });
   }
-  if (res.status === 429 && retry) {
+  if (res.status === 429 && retry429) {
     const wait = Math.min(10, Number(res.headers.get('Retry-After')) || 1);
     await sleep(wait * 1000);
-    return api(path, { method, body, query, retry: false });
+    return api(path, { method, body, query, retry401, retry429: false });
   }
   if (res.status === 204 || res.status === 202) return null;
 

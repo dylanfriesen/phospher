@@ -83,6 +83,11 @@ uniform float uDecay;
 out vec4 o;
 void main() { o = vec4(0.0, 0.0, 0.0, uDecay); }`;
 
+const FS_FLOOR = `#version 300 es
+precision highp float;
+out vec4 o;
+void main() { o = vec4(vec3(1.5 / 255.0), 0.0); }`;
+
 const FS_BLUR = `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -234,6 +239,7 @@ export class Renderer {
     this.hdr = !!gl.getExtension('EXT_color_buffer_float');
     this.beam = program(gl, VS_BEAM, FS_BEAM);
     this.decay = program(gl, VS_QUAD, FS_DECAY);
+    this.floor = program(gl, VS_QUAD, FS_FLOOR);
     this.blur = program(gl, VS_QUAD, FS_BLUR);
     this.final = program(gl, VS_QUAD, FS_FINAL);
 
@@ -377,6 +383,15 @@ export class Renderer {
     gl.blendFunc(gl.ZERO, gl.SRC_ALPHA);
     gl.uniform1f(this.decay.u.uDecay, f.decay);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (!this.hdr) {
+      // 8-bit buffers round small values back up forever; knock off one step per frame.
+      gl.blendEquation(gl.FUNC_REVERSE_SUBTRACT);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.uniform1f(this.decay.u.uDecay, 0);
+      gl.useProgram(this.floor.p);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.blendEquation(gl.FUNC_ADD);
+    }
 
     // 2. beam
     if (f.count > 1) {
