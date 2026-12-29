@@ -3,6 +3,7 @@
 import {
   settings, set, onChange, DEFAULTS, TINTS, MODES, resetSettings,
   PRESETS, LOOK_KEYS, applyLook, currentLook, encodeLook, userLooks, saveUserLooks,
+  snapshot, applyTemplate, sameSetup, templates, saveTemplates, encodeSetup, sanitize,
 } from './settings.js';
 import { h, toast, clamp } from './util.js';
 
@@ -182,8 +183,25 @@ const TABS = [
   ['channels', 'Channels'],
   ['time', 'Timebase'],
   ['mode', 'Mode'],
-  ['looks', 'Looks'],
+  ['looks', 'Saved'],
 ];
+
+const when = (ts) => {
+  if (!ts) return '';
+  const d = new Date(ts), now = new Date();
+  return d.toDateString() === now.toDateString()
+    ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+};
+
+async function copyLink(url, what) {
+  try {
+    await navigator.clipboard.writeText(url);
+    toast(`Link copied. Opening it applies this ${what}.`, { timeout: 3000 });
+  } catch {
+    prompt('Copy this link:', url);
+  }
+}
 
 export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
   let controls = [];
@@ -300,7 +318,105 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
         if (e.key === 'Enter') save();
       });
       const mine = userLooks();
+
+      // Templates: the whole scope setup.
+      const list = templates();
+      const cur = snapshot();
+      const tname = h('input', { type: 'text', placeholder: 'Name this setup', maxlength: '40', 'aria-label': 'Template name' });
+      const saveTpl = () => {
+        const n = tname.value.trim();
+        if (!n) return tname.focus();
+        const all = templates();
+        const i = all.findIndex((t) => t.name === n);
+        const entry = { name: n, values: snapshot(), saved: Date.now() };
+        if (i >= 0) all[i] = entry;
+        else all.push(entry);
+        saveTemplates(all);
+        toast(i >= 0 ? `Updated “${n}”` : `Saved “${n}”${all.length <= 9 ? `: Shift+${all.length} applies it` : ''}`, { timeout: 2600 });
+        render();
+      };
+      tname.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') saveTpl();
+      });
+      const act = (label, title, fn, cls = '') => h('button', { class: `tpl-act ${cls}`, title, 'aria-label': title, text: label, onclick: (e) => (e.stopPropagation(), fn()) });
+      const rows = list.map((t, i) => {
+        const on = sameSetup(cur, t.values);
+        const modeName = MODES.find((m) => m.id === (t.values.mode || DEFAULTS.mode))?.label || '';
+        return h('div', { class: `tpl${on ? ' on' : ''}`, role: 'button', tabindex: '0', title: `Apply “${t.name}”`,
+          onclick: () => {
+            applyTemplate(t.values);
+            toast(`Applied “${t.name}”`, { timeout: 1600 });
+          },
+          onkeydown: (e) => e.key === 'Enter' && e.currentTarget.click() },
+        h('span', { class: 'tpl-key', text: i < 9 ? String(i + 1) : '' }),
+        h('div', { class: 'tpl-meta' }, h('b', { text: t.name }), h('span', { text: [modeName, when(t.saved)].filter(Boolean).join(' · ') })),
+        h('div', { class: 'tpl-acts' },
+          act('↻', 'Update with the current settings', () => {
+            const all = templates();
+            all[i] = { ...all[i], values: snapshot(), saved: Date.now() };
+            saveTemplates(all);
+            toast(`Updated “${t.name}”`, { timeout: 1600 });
+            render();
+          }),
+          act('✎', 'Rename', () => {
+            const n = prompt('Rename template', t.name)?.trim();
+            if (!n || n === t.name) return;
+            const all = templates().filter((x, j) => j === i || x.name !== n);
+            const k = all.findIndex((x) => x.name === t.name);
+            all[k] = { ...all[k], name: n.slice(0, 40) };
+            saveTemplates(all);
+            render();
+          }),
+          act('⧉', 'Copy a link to this template', () => copyLink(`${location.origin}/#t=${encodeSetup(t.values)}`, 'template')),
+          act('↑', 'Move up', () => {
+            if (!i) return;
+            const all = templates();
+            [all[i - 1], all[i]] = [all[i], all[i - 1]];
+            saveTemplates(all);
+            render();
+          }),
+          act('×', 'Delete', () => {
+            if (!confirm(`Delete the template “${t.name}”?`)) return;
+            saveTemplates(templates().filter((_, j) => j !== i));
+            render();
+          }, 'danger')));
+      });
+      const fileIn = h('input', { type: 'file', accept: 'application/json,.json', hidden: true });
+      fileIn.addEventListener('change', async () => {
+        const f = fileIn.files?.[0];
+        fileIn.value = '';
+        if (!f) return;
+        try {
+          const data = JSON.parse(await f.text());
+          const incoming = (Array.isArray(data) ? data : data?.templates || [])
+            .filter((t) => t && typeof t.name === 'string' && t.values && typeof t.values === 'object')
+            .map((t) => ({ name: t.name.slice(0, 40), values: sanitize(t.values), saved: Number(t.saved) || Date.now() }));
+          if (!incoming.length) throw new Error('no templates in that file');
+          const all = templates().filter((t) => !incoming.some((x) => x.name === t.name));
+          saveTemplates([...all, ...incoming]);
+          toast(`Imported ${incoming.length} template${incoming.length === 1 ? '' : 's'}`, { timeout: 2400 });
+          render();
+        } catch (e) {
+          toast(`Import failed: ${e.message}`, { kind: 'error' });
+        }
+      });
+      const exportAll = () => {
+        const blob = new Blob([JSON.stringify({ format: 'phosphor-templates', version: 1, templates: templates() }, null, 1)], { type: 'application/json' });
+        const a = h('a', { href: URL.createObjectURL(blob), download: 'phosphor-templates.json' });
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      };
+
       return [
+        section('Templates',
+          tip('A template is the whole scope setup: the mode and every control on every tab.'),
+          h('div', { class: 'fp-save' }, tname, h('button', { class: 'btn sm primary', text: 'Save', onclick: saveTpl })),
+          rows.length ? h('div', { class: 'tpls' }, ...rows) : tip('Nothing saved yet. Adjust the scope, name it, press Save.'),
+          btns(
+            h('button', { class: 'btn ghost sm', text: 'Export…', onclick: exportAll, disabled: !list.length }),
+            h('button', { class: 'btn ghost sm', text: 'Import…', onclick: () => fileIn.click() }),
+            fileIn)),
         section('Presets', h('div', { class: 'looks' }, ...cards)),
         section('Your looks',
           h('div', { class: 'fp-save' }, name, h('button', { class: 'btn sm', text: 'Save', onclick: save })),
@@ -317,18 +433,7 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
             : tip('A look keeps the display settings: beam, glow, colour, graticule.')),
         section('Share',
           btns(
-            h('button', {
-              class: 'btn sm', text: 'Copy link to this look',
-              onclick: async () => {
-                const url = `${location.origin}/#look=${encodeLook()}`;
-                try {
-                  await navigator.clipboard.writeText(url);
-                  toast('Link copied. Opening it applies this look.', { timeout: 3000 });
-                } catch {
-                  prompt('Copy this link:', url);
-                }
-              },
-            }),
+            h('button', { class: 'btn sm', text: 'Copy link to this look', onclick: () => copyLink(`${location.origin}/#look=${encodeLook()}`, 'look') }),
             h('button', { class: 'btn ghost sm', text: 'Reset everything', onclick: resetSettings }))),
       ];
     },
@@ -357,7 +462,7 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
   onChange((key) => {
     if (key === 'mode') return tab === 'mode' ? render() : undefined;
     for (const c of controls) if (c.key === key) c.sync();
-    if (tab === 'looks' && LOOK_KEYS.includes(key)) {
+    if (tab === 'looks') {
       clearTimeout(looksTimer);
       looksTimer = setTimeout(render, 120);
     }

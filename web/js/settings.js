@@ -77,28 +77,34 @@ export const TINTS = {
   album: { name: 'From the album art', rgb: null },
 };
 
+/** Keep only known keys of the right type with valid choices: stored settings, templates and links. */
+export function sanitize(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const k of Object.keys(DEFAULTS)) {
+    const v = raw[k];
+    if (typeof v === typeof DEFAULTS[k] && (typeof v !== 'number' || Number.isFinite(v))) out[k] = v;
+  }
+  if (out.mode && !MODES.some((m) => m.id === out.mode)) delete out.mode;
+  if (out.tint && !TINTS[out.tint]) delete out.tint;
+  const choices = {
+    coverStyle: ['lines', 'spiral'],
+    ultraLayout: ['wide', 'three', 'off'],
+    gratStyle: ['full', 'cross', 'frame', 'off'],
+    coupling: ['ac', 'dc'],
+    trigSource: ['mid', 'l', 'r'],
+    trigSlope: ['rise', 'fall'],
+    trigMode: ['auto', 'normal'],
+    echoMode: ['hits', 'steady'],
+  };
+  for (const [k, ok] of Object.entries(choices)) if (k in out && !ok.includes(out[k])) delete out[k];
+  if ('smooth' in out && ![1, 2, 4, 8].includes(out.smooth)) delete out.smooth;
+  return out;
+}
+
 function load() {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) || '{}');
-    const out = {};
-    for (const k of Object.keys(DEFAULTS)) {
-      if (typeof raw[k] === typeof DEFAULTS[k]) out[k] = raw[k];
-    }
-    if (!MODES.some((m) => m.id === out.mode)) delete out.mode;
-    if (out.tint && !TINTS[out.tint]) delete out.tint;
-    if (out.coverStyle && !['lines', 'spiral'].includes(out.coverStyle)) delete out.coverStyle;
-    if (out.ultraLayout && !['wide', 'three', 'off'].includes(out.ultraLayout)) delete out.ultraLayout;
-    const choices = {
-      gratStyle: ['full', 'cross', 'frame', 'off'],
-      coupling: ['ac', 'dc'],
-      trigSource: ['mid', 'l', 'r'],
-      trigSlope: ['rise', 'fall'],
-      trigMode: ['auto', 'normal'],
-      echoMode: ['hits', 'steady'],
-    };
-    for (const [k, ok] of Object.entries(choices)) if (out[k] && !ok.includes(out[k])) delete out[k];
-    if (out.smooth && ![1, 2, 4, 8].includes(out.smooth)) delete out.smooth;
-    return out;
+    return sanitize(JSON.parse(localStorage.getItem(KEY) || '{}'));
   } catch {
     return {};
   }
@@ -167,6 +173,58 @@ export function decodeLook(str) {
     for (const k of LOOK_KEYS) if (k in raw && typeof raw[k] === typeof DEFAULTS[k]) out[k] = raw[k];
     if (out.tint && !TINTS[out.tint]) delete out.tint;
     return out;
+  } catch {
+    return null;
+  }
+}
+
+// ---- templates: a whole scope setup (mode and every control) ----------------------------
+
+/** Settings that describe this screen or how you like to work, not a scope setup: never in a template. */
+const NOT_IN_TEMPLATE = ['autoPick', 'ultraLayout'];
+export const TEMPLATE_KEYS = Object.keys(DEFAULTS).filter((k) => !NOT_IN_TEMPLATE.includes(k));
+
+export function snapshot() {
+  const out = {};
+  for (const k of TEMPLATE_KEYS) out[k] = settings[k];
+  return out;
+}
+
+/** Apply a template; anything it doesn't mention goes back to its default. The mode is set last. */
+export function applyTemplate(values) {
+  const v = sanitize(values);
+  for (const k of TEMPLATE_KEYS) if (k !== 'mode') set(k, k in v ? v[k] : DEFAULTS[k]);
+  set('mode', v.mode || DEFAULTS.mode);
+}
+
+export const sameSetup = (a, b) => TEMPLATE_KEYS.every((k) => (k in a ? a[k] : DEFAULTS[k]) === (k in b ? b[k] : DEFAULTS[k]));
+
+const TPL_KEY = 'phosphor.templates.v1';
+export function templates() {
+  try {
+    const l = JSON.parse(localStorage.getItem(TPL_KEY) || '[]');
+    return Array.isArray(l) ? l.filter((t) => t && typeof t.name === 'string' && t.values && typeof t.values === 'object').map((t) => ({ ...t, values: sanitize(t.values) })) : [];
+  } catch {
+    return [];
+  }
+}
+export function saveTemplates(list) {
+  localStorage.setItem(TPL_KEY, JSON.stringify(list.slice(0, 60)));
+}
+
+/** A template as a URL-safe string, for share links (#t=...): only the values that differ from the defaults. */
+export function encodeSetup(values) {
+  const diff = {};
+  for (const k of TEMPLATE_KEYS) if (values[k] !== undefined && values[k] !== DEFAULTS[k]) diff[k] = values[k];
+  const bytes = new TextEncoder().encode(JSON.stringify(diff));
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+export function decodeSetup(str) {
+  try {
+    const bin = atob(str.replace(/-/g, '+').replace(/_/g, '/'));
+    return sanitize(JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)))));
   } catch {
     return null;
   }

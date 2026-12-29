@@ -1,6 +1,6 @@
 // Phosphor: wires the renderer, signal sources, Spotify and the UI together.
 
-import { settings, set, onChange, MODES, TINTS, DEFAULTS, applyLook, decodeLook } from './settings.js';
+import { settings, set, onChange, MODES, TINTS, DEFAULTS, applyLook, decodeLook, applyTemplate, decodeSetup, templates } from './settings.js';
 import { Renderer } from './renderer.js';
 import { SignalBuffer, AudioInput } from './audio.js';
 import { Demo } from './demo.js';
@@ -566,9 +566,19 @@ document.addEventListener('keydown', wake);
 document.addEventListener('fullscreenchange', wake);
 
 document.addEventListener('keydown', (e) => {
-  if (e.target.closest('input, textarea, select, [contenteditable]') && e.key !== 'Escape') return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]') && e.key !== 'Escape') return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key;
+  // Shift+1..9: apply saved template 1..9 (by key position, so it works on any keyboard layout).
+  if (e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+    const t = templates()[Number(e.code.slice(5)) - 1];
+    if (t) {
+      e.preventDefault();
+      applyTemplate(t.values);
+      showValue(`Template ${e.code.slice(5)} · ${t.name}`);
+    }
+    return;
+  }
   if (k === ' ') {
     e.preventDefault();
     player.togglePlay();
@@ -921,6 +931,29 @@ function loop(now) {
 }
 
 // ---------------------------------------------------------------------------
+// Shared links: #t=... (a whole template) or #look=... (display only). Applied once, then the address is cleaned up.
+
+function applySharedLink() {
+  const hsh = location.hash;
+  const isT = hsh.startsWith('#t='), isLook = hsh.startsWith('#look=');
+  if (!isT && !isLook) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (isT) {
+    const setup = decodeSetup(hsh.slice(3));
+    if (setup) {
+      applyTemplate(setup);
+      toast('Applied a shared template. Controls → Saved to keep it.', { timeout: 5000 });
+    } else toast('That template link is damaged.', { kind: 'error' });
+  } else {
+    const look = decodeLook(hsh.slice(6));
+    if (look) {
+      applyLook(look);
+      toast('Applied a shared look. Controls → Saved to keep it.', { timeout: 5000 });
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Boot
 
 async function boot() {
@@ -928,15 +961,8 @@ async function boot() {
   knobs = buildKnobs($('#knobs-body'), { getAlbumTint: () => albumTint, sampleRate: () => buf.sampleRate, onResetView: resetView });
   applyFilters();
   body.classList.toggle('no-readout', !settings.readout);
-  // A shared look: #look=... applies it once, then the address is cleaned up.
-  if (location.hash.startsWith('#look=')) {
-    const look = decodeLook(location.hash.slice(6));
-    history.replaceState(null, '', location.pathname + location.search);
-    if (look) {
-      applyLook(look);
-      toast('Applied a shared look. Controls → Looks to save it.', { timeout: 5000 });
-    }
-  }
+  applySharedLink();
+  addEventListener('hashchange', applySharedLink);
   applyTint();
   updateModeUI();
   updateSourceUI();
