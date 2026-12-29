@@ -1,0 +1,10 @@
+{
+  "name": "phosphor-mini",
+  "version": "0.1.0",
+  "description": "Terminal miniplayer for Spotify with an oscilloscope",
+  "private": true,
+  "type": "module",
+  "bin": { "phosphor-mini": "bin/phosphor-mini" },
+  "engines": { "node": ">=20" },
+  "dependencies": { "jpeg-js": "^0.4.4" }
+}

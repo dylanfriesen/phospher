@@ -77,3 +77,25 @@ software GPU can drop the WebGL context, so test at about 1100×700.
 
 Space play/pause · Shift ←/→ previous/next · 1–5 modes · L library · / search ·
 K controls · A audio source · F fullscreen · H hide interface · S screenshot · ? help
+
+## Terminal miniplayer and herdr dock
+
+`mini/` is `phosphor-mini`, a Node terminal miniplayer. It shows now playing,
+has keyboard controls, and draws a braille-dot scope that traces the current
+cover with the same `trace.js`. `herdr/phosphor-dock` docks it as a strip at
+the bottom of a herdr tab. Both are linked into `~/.local/bin`.
+
+```sh
+phosphor-mini login       # once: PKCE; paste back the 127.0.0.1:8000/callback address you land on
+phosphor-dock             # dock it under the tab you run this from (--rows N, --tab "Space / Tab")
+phosphor-dock --status    # where it is
+phosphor-dock --undock    # close it and give the rows back
+phosphor-mini now | toggle | next | prev | vol 40   # one-shot commands for scripts and agents
+```
+
+The dock edits the herdr-app layout doc over the core socket. Each write is
+version-checked, and the whole doc is backed up first to `herdr/backups/`
+(gitignored).
+
+In the strip: space plays/pauses, n/p skip, ←/→ seek, +/- change volume, s
+toggles shuffle, r cycles repeat and q quits.

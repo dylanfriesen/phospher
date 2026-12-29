@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Dock the Phosphor miniplayer into herdr as a thin strip under a tab.
+
+  phosphor-dock                 dock it under the tab you run this from
+  phosphor-dock --rows 7        strip height in terminal rows (default 7)
+  phosphor-dock --tab "Kanto / Claude Code"   dock under a named tab instead
+  phosphor-dock --undock        close the miniplayer and give its rows back
+  phosphor-dock --status        show where it is
+
+How it works: herdr-app keeps its pane layout in the core doc `herdr-app`
+(spaces[].tabs[].root; nodes are `row` | `column` | `block`, each with
+size.weight). This script reads and writes it over the core socket with
+JSON-RPC `doc.get` / `doc.set`, the same way ~/magi/layouts/magi-layout.py
+does. Every write is version-checked, and the whole doc is backed up first to
+~/scope/herdr/backups/. The miniplayer runs as the herdr terminal named
+`phosphor-mini`; docking it again just moves it.
+"""
+import argparse, json, os, secrets, socket, subprocess, sys, time
+
+HERE = os.path.dirname(os.path.realpath(__file__))  # through the ~/.local/bin symlink
+SOCK = os.environ.get("HC_TERMINAL_SOCKET") or f"/run/user/{os.getuid()}/herdr-core/default.sock"
+HC = os.path.expanduser("~/.local/bin/herdr-core")
+MINI = os.path.expanduser("~/scope/mini/bin/phosphor-mini")
+NAME = "phosphor-mini"
+
+
+def rpc(method, params):
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(10)
+    s.connect(SOCK)
+    f = s.makefile("rwb")
+    out = None
+    for i, (m, p) in enumerate((("hello", {}), (method, params))):
+        f.write((json.dumps({"jsonrpc": "2.0", "id": i, "method": m, "params": p}) + "\n").encode())
+        f.flush()
+        out = json.loads(f.readline())
+    s.close()
+    if "error" in out:
+        raise RuntimeError(f"{method}: {out['error']}")
+    return out["result"]
+
+
+def hc(*args):
+    return json.loads(subprocess.check_output([HC, *args, "--json"]))
+
+
+def live_mini():
+    for t in hc("ls")["terminals"]:
+        if t.get("state") == "live":
+            d = hc("get", t["address"])
+            if d.get("name") == NAME:
+                return d
+    return None
+
+
+def blocks(node, acc=None):
+    acc = {} if acc is None else acc
+    if node["type"] == "block":
+        acc[node["content"]["terminal"]] = node
+    for c in node.get("children", []):
+        blocks(c, acc)
+    return acc
+
+
+def find_tab(doc, space_id=None, tab_id=None, where=None):
+    for sp in doc["spaces"]:
+        for tb in sp["tabs"]:
+            if (tab_id and tb["id"] == tab_id) or (where and f"{sp['name']} / {tb['name']}".lower() == where.lower()):
+                return sp, tb
+    return None, None
+
+
+def tab_holding(doc, term):
+    for sp in doc["spaces"]:
+        for tb in sp["tabs"]:
+            if term in blocks(tb["root"]):
+                return sp, tb
+    return None, None
+
+
+def without(node, term):
+    """The tree with `term`'s block removed; containers left with one child collapse into it."""
+    if node["type"] == "block":
+        return None if node["content"]["terminal"] == term else node
+    kids = [k for k in (without(c, term) for c in node["children"]) if k]
+    if not kids:
+        return None
+    if len(kids) == 1:
+        only = dict(kids[0])
+        if "size" in node:
+            only["size"] = node["size"]
+        else:
+            only.pop("size", None)
+        return only
+    total = sum(k.get("size", {}).get("weight", 1) for k in kids) or 1
+    node = dict(node, children=[dict(k, size={"weight": k.get("size", {}).get("weight", 1) / total}) for k in kids])
+    return node
+
+
+def docked(root, tab_id, term, weight, block_id):
+    """Put `term` as a full-width strip under everything else in the tab."""
+    mini = {"type": "block", "id": block_id, "content": {"terminal": term}, "size": {"weight": weight}}
+    rest = without(root, term)
+    if rest is None:
+        return {"type": "row", "id": tab_id, "children": [dict(mini, size={"weight": 1.0})]}
+    if rest["type"] == "column":
+        kids = rest["children"]
+        total = sum(k.get("size", {}).get("weight", 1) for k in kids) or 1
+        kids = [dict(k, size={"weight": k.get("size", {}).get("weight", 1) / total * (1 - weight)}) for k in kids]
+        return {"type": "column", "id": tab_id, "children": kids + [mini]}
+    # The old root carries the tab's id; anything else keeps its own so herdr doesn't rebuild those panes.
+    top = dict(rest, id="p" + secrets.token_hex(16) if rest["id"] == tab_id else rest["id"], size={"weight": 1 - weight})
+    return {"type": "column", "id": tab_id, "children": [top, mini]}
+
+
+def prune_dead(doc):
+    """Drop layout blocks of miniplayer terminals that have ended, so no dead strip is left behind."""
+    dead = set()
+    for t in hc("ls", "--all")["terminals"]:
+        if t.get("state") != "live":
+            try:
+                if hc("get", t["address"]).get("labels", {}).get("phosphor.role") == "mini":
+                    dead.add(t["address"])
+            except subprocess.CalledProcessError:
+                pass
+    changed = False
+    for sp in doc["spaces"]:
+        for tb in sp["tabs"]:
+            for term in dead & set(blocks(tb["root"])):
+                tb["root"] = without(tb["root"], term) or tb["root"]
+                tb["root"]["id"] = tb["id"]
+                tb["root"].pop("size", None)
+                changed = True
+    return changed
+
+
+def write(g, why):
+    os.makedirs(os.path.join(HERE, "backups"), exist_ok=True)
+    bk = os.path.join(HERE, "backups", f"herdr-app-v{g['version']}-{time.strftime('%Y%m%d-%H%M%S')}.json")
+    with open(bk, "w") as f:
+        json.dump(g, f)
+    r = rpc("doc.set", {"name": "herdr-app", "value": g["value"], "version": g["version"]})
+    print(f"{why} (layout v{g['version']} -> v{r['version']}; backup {bk})")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--rows", type=int, default=7)
+    ap.add_argument("--tab", help='"Space / Tab" to dock under (default: the tab this runs in)')
+    ap.add_argument("--undock", action="store_true")
+    ap.add_argument("--status", action="store_true")
+    a = ap.parse_args()
+
+    mini = live_mini()
+    g = rpc("doc.get", {"name": "herdr-app"})
+    doc = g["value"]
+    if not a.status and prune_dead(doc):
+        write(g, "removed a dead miniplayer strip")
+        g = rpc("doc.get", {"name": "herdr-app"})
+        doc = g["value"]
+
+    if a.status:
+        if not mini:
+            return print("phosphor-mini is not running")
+        sp, tb = tab_holding(doc, mini["address"])
+        return print(f"phosphor-mini is {mini['address']}, {mini['rows']} rows, in "
+                     + (f"{sp['name']} / {tb['name']}" if tb else "no tab (not placed in the layout)"))
+
+    if a.undock:
+        if not mini:
+            return print("phosphor-mini is not running")
+        sp, tb = tab_holding(doc, mini["address"])
+        if tb:
+            tb["root"] = without(tb["root"], mini["address"]) or tb["root"]
+            if tb["root"].get("id") != tb["id"]:
+                tb["root"]["id"] = tb["id"]
+            tb["root"].pop("size", None)
+            write(g, f"undocked from {sp['name']} / {tb['name']}")
+        subprocess.run([HC, "kill", mini["address"]], check=False, stdout=subprocess.DEVNULL)
+        return print("phosphor-mini closed")
+
+    # Which tab: --tab by name, else the one holding the terminal this runs in.
+    here = os.environ.get("HC_TERMINAL_ID")
+    if a.tab:
+        sp, tb = find_tab(doc, where=a.tab)
+    elif here:
+        sp, tb = tab_holding(doc, here)
+    else:
+        sys.exit("not inside a herdr terminal: pass --tab \"Space / Tab\"")
+    if not tb:
+        sys.exit(f"tab not found: {a.tab or here}")
+
+    if not mini:
+        # Options must come before the program: anything after MINI is passed to the miniplayer.
+        cmd = [HC, "run", "--json", "--bg", "--no-parent", "--keep", "--name", NAME, "--label", "phosphor.role=mini",
+               "--label", f"herdr.space={sp['id']}", "--label", f"herdr.tab={tb['id']}", MINI]
+        out = json.loads(subprocess.check_output(cmd))
+        term = out.get("address") or (live_mini() or {}).get("address")
+        if not term:
+            sys.exit(f"hc run gave no terminal address: {out}")
+        print(f"started phosphor-mini as {term}")
+        # Give herdr-app a moment to place it, so our write doesn't race the app's own.
+        for _ in range(30):
+            g = rpc("doc.get", {"name": "herdr-app"})
+            if tab_holding(g["value"], term)[1]:
+                break
+            time.sleep(0.25)
+        doc = g["value"]
+        sp, tb = find_tab(doc, tab_id=tb["id"])
+    else:
+        term = mini["address"]
+        subprocess.run([HC, "label", term, f"herdr.space={sp['id']}", f"herdr.tab={tb['id']}"], check=False,
+                       stdout=subprocess.DEVNULL)
+
+    # Height: rows wanted over the tab's height, read from a full-height pane beside it.
+    others = [t for t in blocks(tb["root"]) if t != term]
+    height = max([hc("get", t).get("rows", 0) for t in others] + [24])
+    weight = min(0.5, max(0.06, (a.rows + 1) / (height + 1)))
+
+    # Take it out of any other tab first, then dock it under this one.
+    old_sp, old_tb = tab_holding(doc, term)
+    if old_tb and old_tb["id"] != tb["id"]:
+        old_tb["root"] = without(old_tb["root"], term) or old_tb["root"]
+        old_tb["root"]["id"] = old_tb["id"]
+        old_tb["root"].pop("size", None)
+    existing = blocks(tb["root"]).get(term)
+    tb["root"] = docked(tb["root"], tb["id"], term, weight, existing["id"] if existing else "p" + secrets.token_hex(16))
+    try:
+        write(g, f"docked {term} under {sp['name']} / {tb['name']} at {a.rows} rows")
+    except RuntimeError as e:
+        sys.exit(f"layout changed underneath us, nothing written; run it again ({e})")
+
+
+if __name__ == "__main__":
+    main()
