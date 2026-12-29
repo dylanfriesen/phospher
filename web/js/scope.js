@@ -180,10 +180,21 @@ export class ScopeEngine {
           const per = Math.min(W, Math.ceil(16000 / sym));
           const o = this.room(sym * (per + 1) + 2);
           const rot = now * 0.12;
+          // The window starts at a zero crossing but ends anywhere, which left a hard radial seam.
+          // Crossfade its last stretch into the samples just before its start, so the loop closes.
+          const fade = Math.max(8, Math.round(W * 0.12));
           for (let p = 0; p < sym; p++) {
             for (let k = 0; k <= per; k++) {
-              const i = trig + Math.floor((k * W) / per);
-              const v = (buf.L(i) + buf.R(i)) * 0.5 * g;
+              const j = Math.floor((k * W) / per);
+              const i = trig + j;
+              let v = buf.L(i) + buf.R(i);
+              const into = j - (W - fade);
+              if (into > 0) {
+                const t = into / fade;
+                const e = t * t * (3 - 2 * t);
+                v += (buf.L(i - W) + buf.R(i - W) - v) * e;
+              }
+              v *= 0.5 * g;
               const ang = rot + ((p + k / per) * TAU) / sym;
               const r = 0.58 + clamp(v * 0.36, -0.5, 0.62);
               o[count * 2] = r * Math.cos(ang);
