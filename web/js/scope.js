@@ -36,6 +36,7 @@ export class ScopeEngine {
   constructor(buf) {
     this.buf = buf;
     this.out = new Float32Array(2 * 40000);
+    this.outs = [this.out];
     this.env = 0.3;
     this.levels = { l: 0, r: 0, corr: 0, peak: 0, mono: false, live: false };
     this.monoTime = 0;
@@ -48,7 +49,8 @@ export class ScopeEngine {
   }
 
   /** Returns { count, square, meanSeg } with points in this.out. */
-  frame(dt, s, cover, bands, now) {
+  /** screens: [{mode, divs}]; returns one { count, square, meanSeg, points } per screen. */
+  frame(dt, s, cover, bands, now, screens = [{ mode: s.mode }]) {
     const buf = this.buf;
     const [a, b] = buf.advance(dt);
     const n = b - a;
@@ -85,9 +87,20 @@ export class ScopeEngine {
     const g = (s.autoGain ? clamp(0.9 / this.env, 0.6, 30) : 3) * s.gain;
     this.gain = g;
 
+    // One trace per screen, all from the same stretch of samples.
+    return screens.map((sc, k) => {
+      this.out = this.outs[k] || (this.outs[k] = new Float32Array(2 * 40000));
+      const r = this.build(sc.mode, sc.divs || 10, a, b, g, s, cover, bands, now);
+      this.outs[k] = this.out;
+      return r;
+    });
+  }
+
+  /** Beam points for one screen in `mode`, into this.out. */
+  build(mode, divs, a, b, g, s, cover, bands, now) {
+    const buf = this.buf;
     let count = 0;
     let square = true;
-    const mode = s.mode;
 
     const U = Math.max(1, Math.min(8, Math.round(s.smooth || 1)));
     const W6 = lanczos(U);
@@ -145,7 +158,7 @@ export class ScopeEngine {
       }
     } else if (mode === 'sweep' || mode === 'polar') {
       square = mode === 'polar';
-      const W = clamp(Math.round((s.timeDiv * 10 * buf.sampleRate) / 1000), 32, 30000);
+      const W = clamp(Math.round((s.timeDiv * divs * buf.sampleRate) / 1000), 32, 30000);
       const latest = b - W - 1;
       if (latest > W) {
         // Rising zero-crossing trigger, searched backwards from the newest full window.
@@ -235,6 +248,6 @@ export class ScopeEngine {
       seg += Math.min(d, 0.04);
       segs++;
     }
-    return { count, square, meanSeg: segs ? seg / segs : 0 };
+    return { count, square, meanSeg: segs ? seg / segs : 0, points: this.out };
   }
 }

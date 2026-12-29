@@ -652,7 +652,27 @@ async function startSpotify() {
 let knobs = null;
 let shotPending = false;
 let last = performance.now();
-let segSmooth = 2;
+const segSmooth = [];
+
+// Ultrawide (a 21:9 or wider window), Sweep widens to fill it and every other
+// mode gets two live side screens (XY, or Phase when XY is in the middle; and Sweep).
+let lastPlanKey = '';
+function screenPlan() {
+  const w = innerWidth - insets.left - insets.right;
+  const h = innerHeight - insets.top - insets.bottom;
+  // The window's own shape decides (21:9 is 2.33, 16:9 is 1.78); the free area must still be wide
+  // once the bars and panels are taken out.
+  const ultra = settings.ultrawide && innerWidth / innerHeight >= 2.1 && h > 0 && w / h >= 2.2;
+  const m = settings.mode;
+  const plan = !ultra ? [{ mode: m }] : m === 'sweep' ? [{ mode: m, wide: true }] : [{ mode: m === 'xy' ? 'phase' : 'xy', side: true }, { mode: m }, { mode: 'sweep', side: true }];
+  const key = plan.map((p) => p.mode + (p.wide ? '+' : '')).join(',');
+  if (key !== lastPlanKey) {
+    lastPlanKey = key;
+    renderer?.clear(); // don't leave the old screens' glow behind
+    body.classList.toggle('ultra', ultra);
+  }
+  return plan;
+}
 const insets = { top: 0, bottom: 0, left: 0, right: 0 };
 let hudAt = 0;
 let fps = 60;
@@ -703,28 +723,30 @@ function loop(now) {
   const tgt = targetInsets();
   const k = 1 - Math.exp(-dt * 9);
   for (const key of Object.keys(insets)) insets[key] = lerp(insets[key], tgt[key], k);
-  renderer.layout(insets);
+  const plan = screenPlan();
+  const rects = renderer.layout(insets, plan);
 
   if (source === 'demo' && !audio.active) demo.generate(buf, dt);
   autoTick(dt);
   const bands = source === 'demo' && !audio.active ? demo.bands : audio.update(dt);
 
   const t = nowS();
-  const res = engine.frame(dt, settings, cover, bands, t);
-  const scale = renderer.unitPx(res.square);
+  const results = engine.frame(dt, settings, cover, bands, t, plan.map((p, i) => ({ mode: p.mode, divs: rects[i].div[0] })));
   const sigma = settings.beam * renderer.dpr;
   const decay = Math.pow(lerp(0.45, 0.965, settings.persistence), dt * 60);
-  // Auto-exposure: keep the average trace brightness steady whatever the signal's speed.
-  const segPx = Math.max(0.04, res.meanSeg * scale[1]);
-  segSmooth = lerp(segSmooth, segPx, 1 - Math.exp(-dt * 6));
-  const intensity = (settings.intensity * 0.55 * segSmooth * (1 - decay)) / (2.5 * sigma);
+  const traces = results.map((res, i) => {
+    const scale = renderer.unitPx(res.square, i);
+    // Auto-exposure per screen: keep the average trace brightness steady whatever the signal's speed.
+    const segPx = Math.max(0.04, res.meanSeg * scale[1]);
+    segSmooth[i] = lerp(segSmooth[i] ?? segPx, segPx, 1 - Math.exp(-dt * 6));
+    const side = plan[i].side ? 0.85 : 1;
+    const intensity = (side * settings.intensity * 0.55 * segSmooth[i] * (1 - decay)) / (2.5 * sigma);
+    return { points: res.points, count: res.count, scale, intensity, screen: i };
+  });
 
   renderer.render({
-    points: engine.out,
-    count: res.count,
-    scale,
+    traces,
     sigma,
-    intensity,
     decay,
     exposure: 1,
     bloom: settings.bloom,

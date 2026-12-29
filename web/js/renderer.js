@@ -110,7 +110,9 @@ uniform sampler2D uAccum;
 uniform sampler2D uBloom1;
 uniform sampler2D uBloom2;
 uniform vec2 uRes;
-uniform vec4 uRect;      // centre.xy, half-size.xy in pixels
+uniform vec4 uRect[3];   // per screen: centre.xy, half-size.xy in pixels
+uniform vec2 uDiv[3];    // per screen: divisions across, down
+uniform int uRects;
 uniform vec3 uTint;
 uniform float uExposure;
 uniform float uBloom;
@@ -147,18 +149,22 @@ void main() {
   float E = (I + B * uBloom) * uExposure * (1.0 + uFlash * 0.18);
   vec3 col = 1.0 - exp(-E * uTint * 1.9);
 
-  // Graticule: 10 x 8 divisions, minor ticks on the centre axes.
+  // Graticules (one per screen; 10 x 8 normally, wider on ultrawide), minor ticks on the centre axes.
   vec2 px = uv * uRes;
-  vec2 rel = (px - uRect.xy) / uRect.zw;
-  vec2 dv = (rel * 0.5 + 0.5) * vec2(10.0, 8.0);
-  float edgeX = 1.0 - smoothstep(1.0, 1.0 + 1.5 / uRect.z, abs(rel.x));
-  float edgeY = 1.0 - smoothstep(1.0, 1.0 + 1.5 / uRect.w, abs(rel.y));
-  float inside = edgeX * edgeY;
-  float g = max(line(dv.x), line(dv.y)) * inside;
-  float tickH = line(dv.x * 5.0) * (1.0 - smoothstep(3.0 * uDpr, 4.5 * uDpr, abs(px.y - uRect.y))) * edgeX;
-  float tickV = line(dv.y * 5.0) * (1.0 - smoothstep(3.0 * uDpr, 4.5 * uDpr, abs(px.x - uRect.x))) * edgeY;
-  float axes = max(tickH, tickV);
-  float grat = max(g * 0.55, axes * 0.75) * uGrat;
+  float grat = 0.0;
+  for (int i = 0; i < 3; i++) {
+    if (i >= uRects) break;
+    vec4 R = uRect[i];
+    vec2 rel = (px - R.xy) / R.zw;
+    vec2 dv = (rel * 0.5 + 0.5) * uDiv[i];
+    float edgeX = 1.0 - smoothstep(1.0, 1.0 + 1.5 / R.z, abs(rel.x));
+    float edgeY = 1.0 - smoothstep(1.0, 1.0 + 1.5 / R.w, abs(rel.y));
+    float g = max(line(dv.x), line(dv.y)) * edgeX * edgeY;
+    float tickH = line(dv.x * 5.0) * (1.0 - smoothstep(3.0 * uDpr, 4.5 * uDpr, abs(px.y - R.y))) * edgeX;
+    float tickV = line(dv.y * 5.0) * (1.0 - smoothstep(3.0 * uDpr, 4.5 * uDpr, abs(px.x - R.x))) * edgeY;
+    grat = max(grat, max(g * 0.55, max(tickH, tickV) * 0.75));
+  }
+  grat *= uGrat;
   vec3 gratCol = mix(vec3(0.45, 0.62, 0.55), uTint, 0.35) * 0.16;
   col += gratCol * grat * (1.0 - col);
 
@@ -242,6 +248,9 @@ export class Renderer {
     this.floor = program(gl, VS_QUAD, FS_FLOOR);
     this.blur = program(gl, VS_QUAD, FS_BLUR);
     this.final = program(gl, VS_QUAD, FS_FINAL);
+    this.final.rectLoc = gl.getUniformLocation(this.final.p, 'uRect');
+    this.final.divLoc = gl.getUniformLocation(this.final.p, 'uDiv');
+    this.final.nLoc = gl.getUniformLocation(this.final.p, 'uRects');
 
     this.vbo = gl.createBuffer();
     this.capacity = 0;
@@ -312,36 +321,60 @@ export class Renderer {
     };
   }
 
-  /** Fit the 10x8 graticule into the area left free by the UI (insets in CSS px). */
-  layout(ins) {
+  /**
+   * Fit the screens into the area left free by the UI (insets in CSS px).
+   * plan: [{}] one 10x8 screen; [{wide:true}] one screen widened with extra divisions;
+   * [{side}, {}, {side}] three screens, the middle one full size (ultrawide).
+   */
+  layout(ins, plan = [{}]) {
     const d = this.dpr;
-    const W = this.w,
-      H = this.h;
-    const l = ins.left * d,
-      r = ins.right * d,
-      t = ins.top * d,
-      b = ins.bottom * d;
-    const aw = Math.max(80, W - l - r),
-      ah = Math.max(64, H - t - b);
-    const hw = Math.min(aw * 0.47, ah * 0.46 * 1.25);
-    this.rect = { cx: l + aw / 2, cy: b + ah / 2, hw, hh: hw * 0.8 };
-    return this.rect;
+    const l = ins.left * d, r = ins.right * d, t = ins.top * d, b = ins.bottom * d;
+    const aw = Math.max(80, this.w - l - r), ah = Math.max(64, this.h - t - b);
+    const cx = l + aw / 2, cy = b + ah / 2;
+    let rects;
+    if (plan.length === 1 && plan[0].wide) {
+      const hh = Math.min(ah * 0.46, (aw * 0.47) / 1.25);
+      const cell = hh / 4; // square divisions
+      const across = Math.max(10, Math.min(28, 2 * Math.floor((aw * 0.94) / cell / 2)));
+      rects = [{ cx, cy, hw: (across / 2) * cell, hh, div: [across, 8] }];
+    } else if (plan.length === 3) {
+      let hh = ah * 0.46, side = hh * 0.72, gap = hh * 0.2;
+      const total = 2 * hh * 1.25 + 4 * side * 1.25 + 2 * gap;
+      const k = Math.min(1, (aw * 0.96) / total);
+      hh *= k; side *= k; gap *= k;
+      const off = hh * 1.25 + gap + side * 1.25;
+      const s = { hw: side * 1.25, hh: side, div: [10, 8] };
+      rects = [{ cx: cx - off, cy, ...s }, { cx, cy, hw: hh * 1.25, hh, div: [10, 8] }, { cx: cx + off, cy, ...s }];
+    } else {
+      const hw = Math.min(aw * 0.47, ah * 0.46 * 1.25);
+      rects = [{ cx, cy, hw, hh: hw * 0.8, div: [10, 8] }];
+    }
+    this.rects = rects;
+    this.rect = rects[plan.length === 3 ? 1 : 0];
+    return rects;
   }
 
-  /** Pixels per scope unit: square modes use the vertical half-size on both axes. */
-  unitPx(square) {
-    return square ? [this.rect.hh, this.rect.hh] : [this.rect.hw, this.rect.hh];
+  /** Pixels per scope unit on screen i: square modes use the vertical half-size on both axes. */
+  unitPx(square, i = 0) {
+    const R = this.rects?.[i] || this.rect;
+    return square ? [R.hh, R.hh] : [R.hw, R.hh];
   }
 
-  upload(points, count) {
+  upload(traces) {
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-    const bytes = count * 8;
+    const total = traces.reduce((n, tr) => n + tr.count, 0);
+    const bytes = total * 8;
     if (bytes > this.capacity) {
       this.capacity = Math.max(bytes, this.capacity * 2, 1 << 16);
       gl.bufferData(gl.ARRAY_BUFFER, this.capacity, gl.DYNAMIC_DRAW);
     }
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, points, 0, count * 2);
+    let at = 0;
+    for (const tr of traces) {
+      tr.offset = at;
+      if (tr.count) gl.bufferSubData(gl.ARRAY_BUFFER, at * 8, tr.points, 0, tr.count * 2);
+      at += tr.count;
+    }
   }
 
   pass(prog, target) {
@@ -393,19 +426,25 @@ export class Renderer {
       gl.blendEquation(gl.FUNC_ADD);
     }
 
-    // 2. beam
-    if (f.count > 1) {
-      this.upload(f.points, f.count);
+    // 2. beam: every screen's trace, each at its own place and scale
+    const traces = (f.traces || []).filter((tr) => tr.count > 1);
+    if (traces.length) {
+      this.upload(traces);
       gl.bindVertexArray(this.vao);
       this.pass(this.beam, T.accum);
       gl.blendFunc(gl.ONE, gl.ONE);
       const u = this.beam.u;
       gl.uniform2f(u.uRes, this.w, this.h);
-      gl.uniform2f(u.uCenter, this.rect.cx, this.rect.cy);
-      gl.uniform2f(u.uScale, f.scale[0], f.scale[1]);
       gl.uniform1f(u.uSigma, f.sigma);
-      gl.uniform1f(u.uIntensity, f.intensity);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.count - 1);
+      for (const tr of traces) {
+        const R = this.rects?.[tr.screen ?? 0] || this.rect;
+        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, tr.offset * 8);
+        gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 8, tr.offset * 8 + 8);
+        gl.uniform2f(u.uCenter, R.cx, R.cy);
+        gl.uniform2f(u.uScale, tr.scale[0], tr.scale[1]);
+        gl.uniform1f(u.uIntensity, tr.intensity);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, tr.count - 1);
+      }
       gl.bindVertexArray(this.quadVao);
     }
     gl.disable(gl.BLEND);
@@ -429,8 +468,15 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, T.d.tex);
     gl.uniform1i(u.uBloom2, 2);
     gl.uniform2f(u.uRes, this.w, this.h);
-    const R = this.rect;
-    gl.uniform4f(u.uRect, R.cx, R.cy, R.hw, R.hh);
+    const rects = this.rects || [this.rect];
+    const rv = new Float32Array(12), dv = new Float32Array(6);
+    rects.slice(0, 3).forEach((R, i) => {
+      rv.set([R.cx, R.cy, R.hw, R.hh], i * 4);
+      dv.set(R.div || [10, 8], i * 2);
+    });
+    gl.uniform4fv(this.final.rectLoc, rv);
+    gl.uniform2fv(this.final.divLoc, dv);
+    gl.uniform1i(this.final.nLoc, Math.min(3, rects.length));
     gl.uniform3f(u.uTint, f.tint[0], f.tint[1], f.tint[2]);
     gl.uniform1f(u.uExposure, f.exposure);
     gl.uniform1f(u.uBloom, f.bloom);

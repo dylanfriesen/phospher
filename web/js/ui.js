@@ -14,6 +14,7 @@ const COMMON = [
   { key: 'graticule', label: 'Graticule', min: 0, max: 1, fmt: pct },
   { key: 'smooth', label: 'Beam smoothing', type: 'choice', options: [[1, 'Off'], [2, '2×'], [4, '4×'], [8, '8×']] },
   { key: 'curve', label: 'CRT curvature', type: 'toggle' },
+  { key: 'ultrawide', label: 'Ultrawide: side screens', type: 'toggle' },
   { section: 'Phosphor', type: 'tints' },
   { section: 'Input' },
   { key: 'autoMode', label: 'Auto mode (XY or Phase per song)', type: 'toggle' },

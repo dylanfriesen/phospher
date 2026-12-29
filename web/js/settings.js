@@ -12,6 +12,7 @@ export const DEFAULTS = Object.freeze({
   graticule: 0.7,
   curve: true,
   smooth: 4,
+  ultrawide: true,
   tint: 'p31',
   // input
   autoGain: true,
