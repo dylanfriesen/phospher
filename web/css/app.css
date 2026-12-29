@@ -712,3 +712,19 @@ body.panning #scope { cursor: grabbing; }
 .tpl-act { width: 26px; height: 26px; border-radius: 6px; color: var(--dim); font-size: 13px; line-height: 1; }
 .tpl-act:hover { color: var(--text); background: rgba(255, 255, 255, 0.08); }
 .tpl-act.danger:hover { color: var(--danger); }
+
+/* starter templates */
+.starters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.starter {
+  display: grid; gap: 5px; align-content: start; text-align: left;
+  padding: 10px 11px 11px; border-radius: 11px; min-height: 104px;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.015));
+  border: 1px solid var(--line);
+  transition: border-color 0.15s, background 0.15s, transform 0.12s;
+}
+.starter:hover { transform: translateY(-1px); border-color: var(--line-2); background: linear-gradient(160deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02)); }
+.starter.on { border-color: color-mix(in srgb, var(--phos) 55%, transparent); background: color-mix(in srgb, var(--phos) 8%, transparent); }
+.starter-top { display: flex; align-items: center; gap: 8px; }
+.starter-top b { font-weight: 650; font-size: 13px; }
+.starter-tag { font: 600 9.5px/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--phos); opacity: 0.8; }
+.starter-desc { font-size: 11.5px; line-height: 1.35; color: var(--dim); }

@@ -199,6 +199,53 @@ export function applyTemplate(values) {
 
 export const sameSetup = (a, b) => TEMPLATE_KEYS.every((k) => (k in a ? a[k] : DEFAULTS[k]) === (k in b ? b[k] : DEFAULTS[k]));
 
+/**
+ * Starter templates: whole setups tuned for a kind of music. Applying one is like applying your own;
+ * save it under Templates to keep a copy you can change.
+ */
+export const STARTERS = [
+  {
+    id: 'shockwave', name: 'Shockwave', tag: 'Polar · hits', desc: 'Every kick fires a ring that bursts out and fades. Built for drops.',
+    values: { mode: 'polar', symmetry: 3, timeDiv: 1.6, echo: 0.85, echoMode: 'hits', hitSense: 0.6, tint: 'rose', persistence: 0.55, bloom: 1.5, intensity: 1.25, afterglow: 0.35, beam: 1.2, gratStyle: 'cross', graticule: 0.5 },
+  },
+  {
+    id: 'kaleido', name: 'Kaleidoscope', tag: 'Polar · ×6', desc: 'A six-fold mandala that blooms on the beat, in P7 blue.',
+    values: { mode: 'polar', symmetry: 6, timeDiv: 1.2, echo: 0.4, echoMode: 'hits', hitSense: 0.45, tint: 'p7', persistence: 0.72, bloom: 1.2, intensity: 1.1, afterglow: 0.2, gratStyle: 'off' },
+  },
+  {
+    id: 'oscmusic', name: 'Oscilloscope Music', tag: 'XY · crisp', desc: 'A sharp beam and fast phosphor for music that draws pictures.',
+    values: { mode: 'xy', tint: 'p31', persistence: 0.28, bloom: 0.35, beam: 0.85, smooth: 8, intensity: 1.15, velocity: 1, curve: false, gratStyle: 'frame', graticule: 0.55 },
+  },
+  {
+    id: 'bassknots', name: 'Bass Knots', tag: 'Phase · low-pass', desc: 'Filters everything but the bass, so wobbles draw clean knots.',
+    values: { mode: 'phase', tau: 180, lowpass: 900, coupling: 'ac', zoom: 0.85, tint: 'p3', persistence: 0.68, bloom: 1.25, afterglow: 0.4, intensity: 1.2, beam: 1.3, gratStyle: 'cross', graticule: 0.45 },
+  },
+  {
+    id: 'radar', name: 'Radar', tag: 'Sweep · dual', desc: 'Both channels sweep with a long P7 afterglow behind the beam.',
+    values: { mode: 'sweep', dual: true, timeDiv: 5, tint: 'p31', persistence: 0.93, afterglow: 0.85, bloom: 0.9, velocity: 0.8, graticule: 0.9, trigSource: 'mid' },
+  },
+  {
+    id: 'labbench', name: 'Lab Bench', tag: 'Sweep · triggered', desc: 'A steady triggered waveform with every readout, like the real thing.',
+    values: { mode: 'sweep', timeDiv: 1, trigSource: 'l', trigSlope: 'rise', trigMode: 'auto', tint: 'p7', intensity: 1.6, beam: 1.05, bloom: 0.4, persistence: 0.4, graticule: 1, gratStyle: 'full', curve: false, readout: true, smooth: 8 },
+  },
+  {
+    id: 'neonstereo', name: 'Neon Stereo', tag: 'XY · goniometer', desc: 'The stereo field stood upright and glowing: mono is a line, width blooms out.',
+    values: { mode: 'xy', rotate: true, tint: 'rose', persistence: 0.75, bloom: 2, intensity: 1.3, zoom: 1.15, afterglow: 0.2, velocity: 0.6, gratStyle: 'cross', graticule: 0.4 },
+  },
+  {
+    id: 'coverglow', name: 'Cover Glow', tag: 'Cover · album colour', desc: 'The album art in its own colour, shaking and pulsing with the beat.',
+    values: { mode: 'cover', coverStyle: 'lines', wobble: 0.55, pulse: 0.9, titleCards: true, tint: 'album', bloom: 1.3, persistence: 0.6, afterglow: 0.3, detail: 0.6, gratStyle: 'off' },
+  },
+  {
+    id: 'spiral', name: 'Spiral Portrait', tag: 'Cover · spiral scan', desc: 'The cover scanned as one glowing spiral on a curved amber tube.',
+    values: { mode: 'cover', coverStyle: 'spiral', detail: 0.7, wobble: 0.15, pulse: 0.5, tint: 'p3', curve: true, bloom: 0.9, persistence: 0.5, gratStyle: 'off' },
+  },
+  {
+    id: 'vintage', name: 'Vintage Tube', tag: 'XY · amber', desc: 'A warm amber tube with a long afterglow and a centre cross.',
+    values: { mode: 'xy', tint: 'p3', curve: true, afterglow: 0.55, persistence: 0.75, bloom: 1.1, beam: 1.4, gratStyle: 'cross', graticule: 0.6, smooth: 4 },
+  },
+];
+
 const TPL_KEY = 'phosphor.templates.v1';
 export function templates() {
   try {

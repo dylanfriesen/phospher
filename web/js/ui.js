@@ -3,7 +3,7 @@
 import {
   settings, set, onChange, DEFAULTS, TINTS, MODES, resetSettings,
   PRESETS, LOOK_KEYS, applyLook, currentLook, encodeLook, userLooks, saveUserLooks,
-  snapshot, applyTemplate, sameSetup, templates, saveTemplates, encodeSetup, sanitize,
+  snapshot, applyTemplate, sameSetup, templates, saveTemplates, encodeSetup, sanitize, STARTERS,
 } from './settings.js';
 import { h, toast, clamp } from './util.js';
 
@@ -205,6 +205,7 @@ async function copyLink(url, what) {
 
 export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
   let controls = [];
+  let lastStarter = null; // prefill "Save" with the starter you last tried
   let tab = localStorage.getItem('phosphor.panelTab') || 'display';
   if (!TABS.some(([id]) => id === tab)) tab = 'display';
   const use = (ctl) => (controls.push(ctl), ctl.el);
@@ -408,6 +409,22 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
         setTimeout(() => URL.revokeObjectURL(a.href), 2000);
       };
 
+      const starters = STARTERS.map((t) => {
+        const el = h('button', { class: `starter${sameSetup(cur, t.values) ? ' on' : ''}`, title: `Apply “${t.name}”`,
+          onclick: () => {
+            applyTemplate(t.values);
+            lastStarter = t.name;
+            toast(`${t.name}. Save it under Templates to keep a copy you can change.`, { timeout: 3200 });
+          } },
+        h('span', { class: 'starter-top' }, h('span', { class: 'look-dot' }), h('b', { text: t.name })),
+        h('span', { class: 'starter-tag', text: t.tag }),
+        h('span', { class: 'starter-desc', text: t.desc }));
+        const rgb = t.values.tint === 'album' ? getAlbumTint() || [1, 0.55, 0.3] : TINTS[t.values.tint || DEFAULTS.tint]?.rgb || TINTS.p31.rgb;
+        el.querySelector('.look-dot').style.setProperty('--sw', tintCss(rgb));
+        return el;
+      });
+      if (lastStarter && list.every((x) => x.name !== lastStarter)) tname.value = lastStarter;
+
       return [
         section('Templates',
           tip('A template is the whole scope setup: the mode and every control on every tab.'),
@@ -417,7 +434,8 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
             h('button', { class: 'btn ghost sm', text: 'Export…', onclick: exportAll, disabled: !list.length }),
             h('button', { class: 'btn ghost sm', text: 'Import…', onclick: () => fileIn.click() }),
             fileIn)),
-        section('Presets', h('div', { class: 'looks' }, ...cards)),
+        section('Starter templates', tip('Whole setups tuned for a kind of music. Click to try one.'), h('div', { class: 'starters' }, ...starters)),
+        section('Presets', tip('These change only the display, not the mode or signal settings.'), h('div', { class: 'looks' }, ...cards)),
         section('Your looks',
           h('div', { class: 'fp-save' }, name, h('button', { class: 'btn sm', text: 'Save', onclick: save })),
           mine.length
