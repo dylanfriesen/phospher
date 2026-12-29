@@ -50,6 +50,7 @@ The page needs a secure origin (for crypto.subtle, screen capture and the
 SDK). It also needs a redirect URI registered in the Spotify dashboard
 (Settings → Redirect URIs):
 
+- `https://kanto.tail4f3755.ts.net:8462/callback` (tailnet only, via `tailscale serve --https=8462`)
 - `https://scope.dylanime.com/callback` (public, behind the edge Caddy)
 - `http://127.0.0.1:8000/callback`, for local testing through an SSH tunnel:
   `ssh -L 8000:127.0.0.1:8462 kanto`, then open http://127.0.0.1:8000.
