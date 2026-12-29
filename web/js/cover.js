@@ -54,6 +54,12 @@ export class Cover {
       b = this.to,
       o = this.buf;
     for (let i = 0; i < o.length; i += 2) {
+      if (a[i] > 1e5 || b[i] > 1e5) {
+        // Blanked on either side: keep it blanked (lerping a sentinel would draw garbage).
+        o[i] = 1e6;
+        o[i + 1] = 0;
+        continue;
+      }
       const x = a[i] + (b[i] - a[i]) * e;
       const y = a[i + 1] + (b[i + 1] - a[i + 1]) * e;
       o[i] = x * c - y * sn;

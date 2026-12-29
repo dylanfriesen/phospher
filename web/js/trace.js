@@ -393,6 +393,72 @@ export function tracePath(img, { detail = 0.55, points = 4096, target, minHi = 0
   return out;
 }
 
+const BREAK = 1e6; // same sentinel as the renderer: the beam is blanked across this point
+
+/**
+ * Spiral scan: an Archimedean spiral from the centre out to the corners. A scope has no
+ * brightness input, so brightness comes from dwell time: points are spaced along the spiral
+ * by image brightness, so the beam crawls (and burns) over bright areas and races (nearly
+ * invisible) across dark ones. A radial zig-zag sized by brightness thickens bright bands.
+ * Light-background covers are inverted so the background stays dark, like a scope screen.
+ * Returns exactly `points` XY pairs; points outside the square are blanked (BREAK).
+ */
+export function spiralPath(img, { detail = 0.55, points = 8192, scale = 0.94 } = {}) {
+  const { width: w, height: h, data } = img;
+  const n = w * h;
+  const g = new Float32Array(n);
+  for (let i = 0; i < n; i++) g[i] = (0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2]) / 255;
+  blurInPlace(g, w, h, new Float32Array(n));
+  const sorted = Float32Array.from(g).sort();
+  const lo = sorted[Math.floor(n * 0.02)];
+  const hi = Math.max(lo + 0.05, sorted[Math.floor(n * 0.98)]);
+  const invert = sorted[Math.floor(n * 0.5)] > 0.6; // mostly-light cover: draw the dark subject
+  const lum = (x, y) => {
+    const px = Math.min(w - 1.001, Math.max(0, x)), py = Math.min(h - 1.001, Math.max(0, y));
+    const x0 = Math.floor(px), y0 = Math.floor(py), fx = px - x0, fy = py - y0;
+    const i = y0 * w + x0;
+    const v = g[i] * (1 - fx) * (1 - fy) + g[i + 1] * fx * (1 - fy) + g[i + w] * (1 - fx) * fy + g[i + w + 1] * fx * fy;
+    const t = Math.min(1, Math.max(0, (v - lo) / (hi - lo)));
+    return invert ? 1 - t : t;
+  };
+
+  const turns = Math.round(24 + detail * 56);
+  const R = Math.SQRT2; // reach the corners of the square
+  const pitch = R / turns;
+  // Fine pass: sample the spiral densely at equal arc length and weight each step by brightness.
+  const M = 60000;
+  const fx = new Float32Array(M), fy = new Float32Array(M), fb = new Float32Array(M), cum = new Float64Array(M);
+  let total = 0;
+  for (let k = 0; k < M; k++) {
+    const u = Math.sqrt((k + 0.5) / M);
+    const th = turns * Math.PI * 2 * u;
+    const x = u * R * Math.cos(th), y = u * R * Math.sin(th);
+    fx[k] = x;
+    fy[k] = y;
+    const inside = Math.abs(x) <= 1 && Math.abs(y) <= 1;
+    const b = inside ? Math.pow(lum((x * 0.5 + 0.5) * (w - 1), (0.5 - y * 0.5) * (h - 1)), 1.3) : 0;
+    fb[k] = inside ? b : -1;
+    total += inside ? 0.035 + b : 0.002;
+    cum[k] = total;
+  }
+  const out = new Float32Array(points * 2);
+  let k = 0;
+  for (let i = 0; i < points; i++) {
+    const target = ((i + 0.5) / points) * total;
+    while (k < M - 1 && cum[k] < target) k++;
+    if (fb[k] < 0) {
+      out[i * 2] = BREAK;
+      out[i * 2 + 1] = 0;
+      continue;
+    }
+    const r = Math.hypot(fx[k], fy[k]) || 1;
+    const amp = (i & 1 ? 1 : -1) * fb[k] * 0.45 * pitch;
+    out[i * 2] = (fx[k] + (fx[k] / r) * amp) * scale;
+    out[i * 2 + 1] = (fy[k] + (fy[k] / r) * amp) * scale;
+  }
+  return out;
+}
+
 const FONT = '"Helvetica Neue", "Inter", "Segoe UI", Arial, "Hiragino Sans", "Noto Sans JP", sans-serif';
 
 /** Render a title card (song + artist) and trace its outlines. */

@@ -92,7 +92,7 @@ export class AudioInput extends EventTarget {
     if (!navigator.mediaDevices?.getDisplayMedia)
       throw new Error('This browser cannot capture tab audio. Use Chrome or Edge, or pick an audio input.');
     const ctx = this.context();
-    const resumed = ctx.resume();
+    ctx.resume().catch(() => {}); // runs now if we're inside a click; otherwise main arms a resume
     const stream = await navigator.mediaDevices.getDisplayMedia({
       video: { frameRate: 1, width: { ideal: 320 }, height: { ideal: 180 } },
       audio: {
@@ -115,7 +115,6 @@ export class AudioInput extends EventTarget {
           : 'No audio came through. Pick a tab with “Share tab audio” on, or the entire screen with “Also share system audio”.'
       );
     }
-    await resumed;
     await this.ready;
     const surface = stream.getVideoTracks()[0]?.getSettings().displaySurface;
     const label = currentTab ? 'This tab' : surface === 'monitor' ? 'System audio' : surface === 'browser' ? 'Shared tab' : 'Shared audio';
@@ -131,7 +130,7 @@ export class AudioInput extends EventTarget {
   async useInput(deviceId) {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('Audio input is not available in this browser.');
     const ctx = this.context();
-    const resumed = ctx.resume();
+    ctx.resume().catch(() => {}); // runs now if we're inside a click; otherwise main arms a resume
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         deviceId: deviceId ? { exact: deviceId } : undefined,
@@ -141,7 +140,6 @@ export class AudioInput extends EventTarget {
         channelCount: { ideal: 2 },
       },
     });
-    await resumed;
     await this.ready;
     const track = stream.getAudioTracks()[0];
     this.attach(stream, 'input', track?.label?.replace(/\s*\(.*?\)\s*$/, '') || 'Audio input');

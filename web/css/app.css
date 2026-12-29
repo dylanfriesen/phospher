@@ -514,3 +514,11 @@ button.source-opt:hover { background: var(--raise-2); border-color: var(--line-2
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* segmented choice control */
+.seg { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); }
+.seg button { flex: 1; height: 28px; border-radius: 7px; font: 500 11.5px/1 var(--mono); letter-spacing: 0.06em; color: var(--dim); }
+.seg button:hover { color: var(--text); }
+.seg button[aria-checked='true'] { background: var(--raise-2); color: var(--phos); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--phos) 35%, transparent); }
+.source[data-state='saved'] { color: var(--text); border-color: color-mix(in srgb, var(--phos) 30%, transparent); }
+.source[data-state='saved'] .led { background: transparent; box-shadow: inset 0 0 0 1.5px var(--phos); }

@@ -11,6 +11,7 @@ export const DEFAULTS = Object.freeze({
   bloom: 0.7,
   graticule: 0.7,
   curve: true,
+  smooth: 4,
   tint: 'p31',
   // input
   autoGain: true,
@@ -25,6 +26,9 @@ export const DEFAULTS = Object.freeze({
   wobble: 0.3,
   pulse: 0.6,
   titleCards: true,
+  coverStyle: 'lines',
+  // behaviour
+  autoMode: true,
 });
 
 export const MODES = [
@@ -55,6 +59,8 @@ function load() {
     }
     if (!MODES.some((m) => m.id === out.mode)) delete out.mode;
     if (out.tint && !TINTS[out.tint]) delete out.tint;
+    if (out.coverStyle && !['lines', 'spiral'].includes(out.coverStyle)) delete out.coverStyle;
+    if (out.smooth && ![1, 2, 4, 8].includes(out.smooth)) delete out.smooth;
     return out;
   } catch {
     return {};

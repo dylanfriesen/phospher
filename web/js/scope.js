@@ -7,6 +7,31 @@ const TAU = Math.PI * 2;
 const LIM = 1.35;
 const c1 = (v) => (v > LIM ? LIM : v < -LIM ? -LIM : v);
 
+// Lanczos-3 weights for U sub-steps between samples: value(i + k/U) = sum_j s[i+j] * W[k][j+2], j = -2..3.
+// A real scope draws a continuous analogue signal; this puts the band-limited curve back between samples.
+const LANCZOS = new Map();
+const sinc = (x) => (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x));
+function lanczos(U) {
+  if (LANCZOS.has(U)) return LANCZOS.get(U);
+  const rows = [];
+  for (let k = 0; k < U; k++) {
+    const t = k / U;
+    const row = new Float32Array(6);
+    let sum = 0;
+    for (let j = -2; j <= 3; j++) {
+      const x = t - j;
+      const v = Math.abs(x) < 3 ? sinc(x) * sinc(x / 3) : 0;
+      row[j + 2] = v;
+      sum += v;
+    }
+    for (let j = 0; j < 6; j++) row[j] /= sum;
+    rows.push(row);
+  }
+  LANCZOS.set(U, rows);
+  return rows;
+}
+const winL = new Float32Array(6), winR = new Float32Array(6), winD = new Float32Array(6);
+
 export class ScopeEngine {
   constructor(buf) {
     this.buf = buf;
@@ -64,30 +89,59 @@ export class ScopeEngine {
     let square = true;
     const mode = s.mode;
 
+    const U = Math.max(1, Math.min(8, Math.round(s.smooth || 1)));
+    const W6 = lanczos(U);
+
     if (mode === 'xy') {
-      const st = Math.max(0, a - 1);
-      const o = this.room(b - st + 1);
+      const st = Math.max(3, a - 1);
+      const o = this.room((b - st + 1) * U);
       for (let i = st; i < b; i++) {
-        const l = buf.L(i) * g, r = buf.R(i) * g;
-        if (s.rotate) {
-          o[count * 2] = c1((r - l) * 0.7071);
-          o[count * 2 + 1] = c1((l + r) * 0.7071);
-        } else {
-          o[count * 2] = c1(l);
-          o[count * 2 + 1] = c1(r);
+        for (let j = 0; j < 6; j++) {
+          winL[j] = buf.L(i + j - 2);
+          winR[j] = buf.R(i + j - 2);
         }
-        count++;
+        for (let k = 0; k < U; k++) {
+          const w = W6[k];
+          let l = 0, r = 0;
+          for (let j = 0; j < 6; j++) {
+            l += winL[j] * w[j];
+            r += winR[j] * w[j];
+          }
+          l *= g;
+          r *= g;
+          if (s.rotate) {
+            o[count * 2] = c1((r - l) * 0.7071);
+            o[count * 2 + 1] = c1((l + r) * 0.7071);
+          } else {
+            o[count * 2] = c1(l);
+            o[count * 2 + 1] = c1(r);
+          }
+          count++;
+        }
       }
     } else if (mode === 'phase') {
       const tau = Math.max(1, Math.round(s.tau));
-      const st = Math.max(tau, a - 1);
-      const o = this.room(b - st + 1);
+      const st = Math.max(tau + 3, a - 1);
+      const o = this.room((b - st + 1) * U);
       for (let i = st; i < b; i++) {
-        const m0 = (buf.L(i) + buf.R(i)) * 0.5 * g;
-        const m1 = (buf.L(i - tau) + buf.R(i - tau)) * 0.5 * g;
-        o[count * 2] = c1((m0 - m1) * 0.9);
-        o[count * 2 + 1] = c1((m0 + m1) * 0.5);
-        count++;
+        for (let j = 0; j < 6; j++) {
+          const p = i + j - 2;
+          winL[j] = buf.L(p) + buf.R(p);
+          winD[j] = buf.L(p - tau) + buf.R(p - tau);
+        }
+        for (let k = 0; k < U; k++) {
+          const w = W6[k];
+          let m0 = 0, m1 = 0;
+          for (let j = 0; j < 6; j++) {
+            m0 += winL[j] * w[j];
+            m1 += winD[j] * w[j];
+          }
+          m0 *= 0.5 * g;
+          m1 *= 0.5 * g;
+          o[count * 2] = c1((m0 - m1) * 0.9);
+          o[count * 2 + 1] = c1((m0 + m1) * 0.5);
+          count++;
+        }
       }
     } else if (mode === 'sweep' || mode === 'polar') {
       square = mode === 'polar';

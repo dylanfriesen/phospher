@@ -12,9 +12,11 @@ const COMMON = [
   { key: 'beam', label: 'Focus', min: 0.6, max: 4, log: true, fmt: (v) => `${v.toFixed(1)} px` },
   { key: 'bloom', label: 'Glow', min: 0, max: 2.5, fmt: pct },
   { key: 'graticule', label: 'Graticule', min: 0, max: 1, fmt: pct },
+  { key: 'smooth', label: 'Beam smoothing', type: 'choice', options: [[1, 'Off'], [2, '2×'], [4, '4×'], [8, '8×']] },
   { key: 'curve', label: 'CRT curvature', type: 'toggle' },
   { section: 'Phosphor', type: 'tints' },
   { section: 'Input' },
+  { key: 'autoMode', label: 'Auto mode (XY or Phase per song)', type: 'toggle' },
   { key: 'autoGain', label: 'Auto gain', type: 'toggle' },
   { key: 'gain', label: 'Gain', min: 0.25, max: 4, log: true, fmt: (v) => `×${v.toFixed(2)}` },
 ];
@@ -41,7 +43,8 @@ const PER_MODE = {
     { key: 'symmetry', label: 'Symmetry', min: 1, max: 8, step: 1, fmt: (v) => `${Math.round(v)}×` },
   ],
   cover: [
-    { key: 'detail', label: 'Line detail', min: 0.1, max: 1, fmt: pct },
+    { key: 'coverStyle', label: 'Style (C)', type: 'choice', options: [['lines', 'Lines'], ['spiral', 'Spiral scan']] },
+    { key: 'detail', label: 'Detail', min: 0.1, max: 1, fmt: pct },
     { key: 'wobble', label: 'Audio wobble', min: 0, max: 1, fmt: pct },
     { key: 'pulse', label: 'Beat pulse', min: 0, max: 1, fmt: pct },
     { key: 'titleCards', label: 'Title cards on track change', type: 'toggle' },
@@ -78,6 +81,17 @@ function toggleControl(c) {
   return { el: h('div', { class: 'knob toggle', onclick: (e) => e.target === e.currentTarget && btn.click() }, h('label', { text: c.label }), btn), sync };
 }
 
+function choiceControl(c) {
+  const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': c.label });
+  for (const [v, text] of c.options)
+    seg.append(h('button', { 'data-v': String(v), role: 'radio', text, onclick: () => set(c.key, v) }));
+  const sync = () => {
+    for (const b of seg.children) b.setAttribute('aria-checked', String(b.dataset.v === String(settings[c.key])));
+  };
+  sync();
+  return { el: h('div', { class: 'knob' }, h('div', { class: 'knob-top' }, h('label', { text: c.label })), seg), sync };
+}
+
 function tintControl(getAlbum) {
   const wrap = h('div', { class: 'tints' });
   const sync = () => {
@@ -107,7 +121,8 @@ export function buildKnobs(root, { getAlbumTint, sampleRate }) {
   const render = () => {
     controls = [];
     const add = (c) => {
-      const ctl = c.type === 'toggle' ? toggleControl(c) : rangeControl({ ...c, fmt: (v) => c.fmt(v, sampleRate()) });
+      const ctl =
+        c.type === 'toggle' ? toggleControl(c) : c.type === 'choice' ? choiceControl(c) : rangeControl({ ...c, fmt: (v) => c.fmt(v, sampleRate()) });
       controls.push({ key: c.key, ...ctl });
       return ctl.el;
     };

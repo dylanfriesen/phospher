@@ -6,7 +6,7 @@ import { SignalBuffer, AudioInput } from './audio.js';
 import { Demo } from './demo.js';
 import { ScopeEngine } from './scope.js';
 import { Cover } from './cover.js';
-import { loadArt, tracePath, textPath } from './trace.js';
+import { loadArt, tracePath, spiralPath, textPath } from './trace.js';
 import * as auth from './auth.js';
 import { api, explain } from './api.js';
 import { Player } from './player.js';
@@ -38,7 +38,7 @@ const buf = new SignalBuffer();
 const audio = new AudioInput(buf);
 const demo = new Demo();
 const engine = new ScopeEngine(buf);
-const cover = new Cover(4096);
+const cover = new Cover(8192);
 const player = new Player();
 let library = null;
 let source = 'demo'; // demo | off | tab | display | input
@@ -67,9 +67,14 @@ function getArt(url) {
 async function getArtPath(url) {
   const art = await getArt(url);
   if (!art) return null;
-  const key = `${url}|${settings.detail.toFixed(2)}`;
+  const style = settings.coverStyle;
+  const key = `${url}|${style}|${settings.detail.toFixed(2)}`;
   const hit = pathCache.get(key);
-  return remember(pathCache, key, hit || tracePath(art.data, { detail: settings.detail, points: cover.N }), 40);
+  const make = () =>
+    style === 'spiral'
+      ? spiralPath(art.data, { detail: settings.detail, points: cover.N })
+      : tracePath(art.data, { detail: settings.detail, points: cover.N });
+  return remember(pathCache, key, hit || make(), 40);
 }
 
 function brand() {
@@ -121,15 +126,33 @@ function applyTint() {
 // Signal source
 
 const SOURCE_LABEL = { demo: 'Demo signal', off: 'No signal', tab: 'This tab', display: 'Shared audio', input: 'Audio input' };
+const SRC_KEY = 'phosphor.source.v1';
+
+// The last real input, so a reload is one click (or zero, for an already-permitted audio input).
+function savedSource() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SRC_KEY) || 'null');
+    return s && ['tab', 'display', 'input'].includes(s.kind) ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberSource(kind) {
+  if (kind === 'demo' || kind === 'off') return localStorage.removeItem(SRC_KEY);
+  const deviceId = kind === 'input' ? audio.stream?.getAudioTracks()[0]?.getSettings().deviceId || '' : undefined;
+  localStorage.setItem(SRC_KEY, JSON.stringify({ kind, deviceId, label: audio.label }));
+}
 
 function updateSourceUI() {
-  const label = audio.active ? audio.label : SOURCE_LABEL[source];
+  const saved = !audio.active && savedSource();
+  const label = audio.active ? audio.label : saved ? `Reconnect ${saved.label || SOURCE_LABEL[saved.kind]}` : SOURCE_LABEL[source];
   $('#source-label').textContent = label;
-  $('#btn-source').dataset.state = audio.active ? 'live' : source === 'demo' ? 'demo' : 'off';
+  $('#btn-source').dataset.state = audio.active ? 'live' : saved ? 'saved' : source === 'demo' ? 'demo' : 'off';
   for (const el of document.querySelectorAll('[data-source]')) el.classList.toggle('current', el.dataset.source === source);
 }
 
-async function setSource(kind, arg) {
+async function setSource(kind, arg, { quiet = false } = {}) {
   try {
     if (kind === 'demo' || kind === 'off') {
       audio.detach();
@@ -138,9 +161,11 @@ async function setSource(kind, arg) {
     else if (kind === 'display') await audio.display(false);
     else if (kind === 'input') await audio.useInput(arg);
     source = kind;
+    rememberSource(kind);
     updateSourceUI();
     $('#source-dialog').close();
-    if (audio.active) toast(`Listening to ${audio.label.toLowerCase()}`, { timeout: 2500 });
+    if (audio.active && !quiet) toast(`Listening to ${audio.label.toLowerCase()}`, { timeout: 2500 });
+    armResume();
   } catch (e) {
     if (e?.name === 'NotAllowedError' || e?.name === 'AbortError') toast('Capture cancelled.', { timeout: 2500 });
     else toast(e?.message || String(e), { kind: 'error', timeout: 9000 });
@@ -151,8 +176,50 @@ audio.addEventListener('ended', () => {
   source = 'demo';
   buf.reset(48000);
   updateSourceUI();
-  toast('Audio capture stopped. Showing the demo signal.', { action: { label: 'Reconnect', fn: openSource }, timeout: 8000 });
+  const s = savedSource();
+  toast('Audio capture stopped. Showing the demo signal.', {
+    action: { label: 'Reconnect', fn: () => (s ? setSource(s.kind, s.deviceId) : openSource()) },
+    timeout: 8000,
+  });
 });
+
+// Browsers keep an AudioContext suspended until the page gets a click or key press.
+function armResume() {
+  if (!audio.ctx || audio.ctx.state === 'running') return;
+  toast('Click anywhere to start the audio.', { timeout: 6000 });
+  const go = () => {
+    audio.ctx?.resume();
+    removeEventListener('pointerdown', go, true);
+    removeEventListener('keydown', go, true);
+  };
+  addEventListener('pointerdown', go, true);
+  addEventListener('keydown', go, true);
+}
+
+async function restoreSource() {
+  const s = savedSource();
+  if (!s) return;
+  if (s.kind === 'input') {
+    // Microphone-style permission persists per site, so an input can reconnect without asking.
+    let state = 'prompt';
+    try {
+      state = (await navigator.permissions.query({ name: 'microphone' })).state;
+    } catch {}
+    if (state === 'granted') return setSource('input', s.deviceId, { quiet: true });
+  }
+  // Screen and tab capture always need a fresh click and the browser's picker.
+  updateSourceUI();
+  toast(`Last time Phosphor listened to ${(s.label || SOURCE_LABEL[s.kind]).toLowerCase()}.`, {
+    action: { label: 'Reconnect', fn: () => setSource(s.kind, s.deviceId) },
+    timeout: 15000,
+  });
+}
+
+function onSourcePill() {
+  const s = savedSource();
+  if (!audio.active && s) setSource(s.kind, s.deviceId);
+  else openSource();
+}
 
 async function openSource() {
   const dlg = $('#source-dialog');
@@ -177,9 +244,81 @@ async function openSource() {
 // ---------------------------------------------------------------------------
 // Modes
 
+// How the current mode was chosen: by you, by the auto picker, or from a remembered choice.
+let modeHow = 'user';
+const PREF_KEY = 'phosphor.modePrefs.v1';
+const prefs = (() => {
+  try {
+    const p = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
+    return { track: p.track || {}, artist: p.artist || {} };
+  } catch {
+    return { track: {}, artist: {} };
+  }
+})();
+const firstArtist = (t) => (t?.artists || '').split(',')[0].trim().toLowerCase();
+
+function trimMap(m, cap) {
+  const keys = Object.keys(m);
+  for (let i = 0; i < keys.length - cap; i++) delete m[keys[i]];
+}
+
+function setMode(mode, how = 'user') {
+  modeHow = how;
+  if (how === 'user') {
+    autoState.decided = true; // a manual pick is never overridden for this track
+    const t = player.state.track;
+    if (t && auth.isLoggedIn()) {
+      delete prefs.track[t.uri];
+      prefs.track[t.uri] = mode;
+      const a = firstArtist(t);
+      if (a) {
+        delete prefs.artist[a];
+        prefs.artist[a] = mode;
+      }
+      trimMap(prefs.track, 500);
+      trimMap(prefs.artist, 300);
+      localStorage.setItem(PREF_KEY, JSON.stringify(prefs));
+    }
+  }
+  if (settings.mode === mode) updateModeUI();
+  else set('mode', mode);
+}
+
+// Auto mode: wide stereo (low L/R correlation, e.g. oscilloscope music) -> XY; mostly mono -> Phase.
+let autoState = { uri: null, t0: 0, sum: 0, w: 0, decided: true };
+
+function autoOnTrack(t) {
+  autoState = { uri: t?.uri || null, t0: performance.now(), sum: 0, w: 0, decided: !t || !settings.autoMode };
+  if (autoState.decided) return;
+  const remembered = prefs.track[t.uri] || prefs.artist[firstArtist(t)];
+  if (remembered) {
+    autoState.decided = true;
+    if (remembered !== settings.mode) setMode(remembered, 'saved');
+    else (modeHow = 'saved'), updateModeUI();
+  }
+}
+
+function autoTick(dt) {
+  if (autoState.decided || !settings.autoMode || !audio.active || player.state.paused) return;
+  if (settings.mode === 'cover') return void (autoState.decided = true);
+  const since = performance.now() - autoState.t0;
+  if (since < 1500 || !engine.levels.live) return; // skip the crossfade from the last song
+  autoState.sum += engine.levels.corr;
+  autoState.w += 1;
+  if (since < 5000 || autoState.w < 8) return; // about 3.5 s of listening, by the clock
+  autoState.decided = true;
+  const corr = autoState.sum / autoState.w;
+  const pick = corr < 0.5 ? 'xy' : 'phase';
+  if (pick !== settings.mode) {
+    setMode(pick, 'auto');
+    toast(`Auto: ${pick === 'xy' ? 'XY (wide stereo)' : 'Phase (mostly mono)'}. Pick a mode to override it.`, { timeout: 3500 });
+  } else (modeHow = 'auto'), updateModeUI();
+}
+
 function updateModeUI() {
   for (const b of document.querySelectorAll('.modes [data-mode]')) b.setAttribute('aria-selected', String(b.dataset.mode === settings.mode));
-  $('#hud-mode').textContent = MODES.find((m) => m.id === settings.mode).label.toUpperCase();
+  const tag = modeHow === 'auto' ? ' · AUTO' : modeHow === 'saved' ? ' · SAVED' : '';
+  $('#hud-mode').textContent = MODES.find((m) => m.id === settings.mode).label.toUpperCase() + tag;
 }
 
 onChange((key) => {
@@ -189,7 +328,7 @@ onChange((key) => {
     renderer?.clear();
   }
   if (key === 'tint') applyTint();
-  if (key === 'detail') {
+  if (key === 'detail' || key === 'coverStyle') {
     pathCache.clear();
     retrace();
   }
@@ -254,6 +393,7 @@ player.addEventListener('state', renderState);
 player.addEventListener('track', () => {
   renderTrack();
   const t = player.state.track;
+  autoOnTrack(t);
   if (settings.mode === 'cover') showCover({ titleCard: !!t });
   else if (t) getArtPath(t.art); // warm the cache
   const art = t?.art;
@@ -396,11 +536,11 @@ function togglePanel(name, force) {
 
 $('#btn-library').addEventListener('click', () => togglePanel('library'));
 $('#btn-knobs').addEventListener('click', () => togglePanel('knobs'));
-$('#btn-source').addEventListener('click', openSource);
+$('#btn-source').addEventListener('click', onSourcePill);
 $('#btn-full').addEventListener('click', toggleFullscreen);
 $('#btn-shot').addEventListener('click', () => (shotPending = true));
 $('#btn-hide').addEventListener('click', () => body.classList.toggle('immersive'));
-for (const b of document.querySelectorAll('.modes [data-mode]')) b.addEventListener('click', () => set('mode', b.dataset.mode));
+for (const b of document.querySelectorAll('.modes [data-mode]')) b.addEventListener('click', () => setMode(b.dataset.mode));
 for (const b of document.querySelectorAll('#source-dialog [data-source]'))
   b.addEventListener('click', () => setSource(b.dataset.source, b.dataset.source === 'input' ? $('#input-select').value : undefined));
 $('#source-close').addEventListener('click', () => $('#source-dialog').close());
@@ -432,7 +572,7 @@ document.addEventListener('keydown', (e) => {
   if (k === ' ') {
     e.preventDefault();
     player.togglePlay();
-  } else if (k >= '1' && k <= '5') set('mode', MODES[Number(k) - 1].id);
+  } else if (k >= '1' && k <= '5') setMode(MODES[Number(k) - 1].id);
   else if (k === 'ArrowRight' && e.shiftKey) player.next();
   else if (k === 'ArrowLeft' && e.shiftKey) player.prev();
   else if (k === 'f' || k === 'F') toggleFullscreen();
@@ -441,6 +581,7 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'k' || k === 'K') togglePanel('knobs');
   else if (k === 'a' || k === 'A') openSource();
   else if (k === 's' || k === 'S') shotPending = true;
+  else if (k === 'c' || k === 'C') set('coverStyle', settings.coverStyle === 'spiral' ? 'lines' : 'spiral');
   else if (k === '/') {
     e.preventDefault();
     togglePanel('library', true);
@@ -565,6 +706,7 @@ function loop(now) {
   renderer.layout(insets);
 
   if (source === 'demo' && !audio.active) demo.generate(buf, dt);
+  autoTick(dt);
   const bands = source === 'demo' && !audio.active ? demo.bands : audio.update(dt);
 
   const t = nowS();
@@ -630,11 +772,12 @@ async function boot() {
   }
   if (auth.isLoggedIn()) startSpotify();
   else showWelcome();
+  restoreSource();
   wake();
 }
 
 // Test hook for headless verification: /?debug exposes internals.
 if (new URLSearchParams(location.search).has('debug'))
-  window.__phosphor = { settings, set, cover, engine, buf, getArtPath, textPath, player, showArt: async (url) => cover.show(await getArtPath(url), nowS()) };
+  window.__phosphor = { settings, set, setMode, autoOnTrack, get autoState() { return autoState; }, prefs, audio, player, cover, engine, buf, getArtPath, textPath, player, showArt: async (url) => cover.show(await getArtPath(url), nowS()) };
 
 boot();
