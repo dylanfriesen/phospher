@@ -895,7 +895,9 @@ function loop(now) {
   // Hit rings ride along as extra traces on the same screen, each at its own fading brightness.
   for (const tr of [...traces]) {
     for (const x of tr.extras || []) {
-      traces.push({ points: x.points, count: frozen ? 0 : x.count, scale: tr.scale, intensity: tr.intensity * 1.35 * x.fade, screen: tr.screen, lref: tr.lref });
+      // A wider beam carries the same energy, so it is dimmer per pixel: the ring diffuses rather than glows.
+      const soft = x.soft || 1;
+      traces.push({ points: x.points, count: frozen ? 0 : x.count, scale: tr.scale, intensity: (tr.intensity * 1.35 * x.fade) / soft, sigma: sigma * soft, screen: tr.screen, lref: tr.lref });
     }
   }
 

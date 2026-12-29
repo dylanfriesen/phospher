@@ -335,18 +335,29 @@ export class ScopeEngine {
           R.splice(k, 1);
           continue;
         }
-        const e = 1 - Math.pow(1 - t, 3); // fast burst, slow settle
+        // Burst, then glide: exponential ease-out, so the ring shoots off the hit and drifts to rest.
+        const e = (1 - Math.pow(2, -7 * t)) / (1 - Math.pow(2, -7));
         const grow = 1 + (0.22 + 0.7 * s.echo) * (0.45 + 0.55 * rp.hit) * e;
         const ang = rp.spin * 0.12 * e;
         const c = Math.cos(ang) * grow, sn = Math.sin(ang) * grow;
+        // Brightness: a quick flash on the hit (first 6%), then a long smooth tail to nothing.
+        const env = t < 0.06 ? 1 + 0.6 * (t / 0.06) : 1.6 * Math.pow(1 - (t - 0.06) / 0.94, 1.5);
+        // Diffusion: the beam widens to about 2.5x as the ring travels, like a shockwave spreading out.
+        const soft = 1 + 1.5 * Math.pow(t, 1.2);
+        // Late in its life the ring shimmers and breaks up instead of just going dark.
+        const shimmer = 0.016 * Math.pow(t, 1.6) * (0.5 + rp.hit);
         const src = rp.pts, dst = rp.buf;
         for (let i = 0; i < rp.n; i++) {
-          const x = src[i * 2] - px, y = src[i * 2 + 1] - py;
+          let x = src[i * 2] - px, y = src[i * 2 + 1] - py;
+          if (shimmer) {
+            x += (Math.random() - 0.5) * shimmer;
+            y += (Math.random() - 0.5) * shimmer;
+          }
           // Rings may sail past the screen edge as they fade (the main trace is clamped tighter).
           dst[i * 2] = clamp(x * c - y * sn + px, -2.6, 2.6);
           dst[i * 2 + 1] = clamp(x * sn + y * c + py, -2.6, 2.6);
         }
-        extras.push({ points: dst, count: rp.n, fade: Math.pow(1 - t, 2) * (0.55 + 0.75 * rp.hit) });
+        extras.push({ points: dst, count: rp.n, fade: env * (0.5 + 0.7 * rp.hit), soft });
       }
     }
 

@@ -470,6 +470,7 @@ export class Renderer {
       gl.uniform1f(u.uVel, f.velocity ?? 1);
       for (const tr of traces) {
         gl.uniform1f(u.uLref, Math.max(0.05, tr.lref || 1));
+        gl.uniform1f(u.uSigma, tr.sigma || f.sigma); // rings soften as they spread
         const R = this.rects?.[tr.screen ?? 0] || this.rect;
         gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, tr.offset * 8);
         gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 8, tr.offset * 8 + 8);
