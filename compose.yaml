@@ -1,0 +1,30 @@
+# Phosphor: static page served by Caddy. No secrets in the container: the
+# Spotify login is PKCE in the browser with the public client ID (web/config.js).
+services:
+  phosphor:
+    image: caddy:2-alpine
+    container_name: phosphor
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      XDG_CONFIG_HOME: /tmp
+      XDG_DATA_HOME: /tmp
+    tmpfs: [/tmp]
+    volumes:
+      - ./web:/srv:ro
+      - ./server/Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      # Loopback only. For local testing from another machine use an SSH
+      # tunnel: ssh -L 8000:127.0.0.1:8462 kanto  ->  http://127.0.0.1:8000
+      - "127.0.0.1:8462:8080"
+    networks:
+      default:
+      web:
+        aliases: [phosphor]
+
+networks:
+  web:
+    external: true

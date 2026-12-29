@@ -1,0 +1,228 @@
+// Signal input: a stereo ring buffer, plus capture from a tab, the screen or an input device.
+
+import { clamp } from './util.js';
+
+/** Stereo ring buffer with a read cursor that advances in real time, a fixed latency behind the writer. */
+export class SignalBuffer {
+  constructor(size = 1 << 17) {
+    this.size = size;
+    this.mask = size - 1;
+    this.l = new Float32Array(size);
+    this.r = new Float32Array(size);
+    this.reset(48000);
+  }
+
+  reset(sampleRate) {
+    this.sampleRate = sampleRate || this.sampleRate || 48000;
+    this.l.fill(0);
+    this.r.fill(0);
+    this.w = 0;
+    this.read = 0;
+  }
+
+  write(l, r) {
+    const m = this.mask;
+    const n = l.length;
+    for (let i = 0; i < n; i++) {
+      const j = (this.w + i) & m;
+      this.l[j] = l[i];
+      this.r[j] = r[i];
+    }
+    this.w += n;
+  }
+
+  /** Advance the read cursor by dt seconds; returns [start, end) absolute sample indices. */
+  advance(dt) {
+    const sr = this.sampleRate;
+    const latency = Math.round(sr * 0.025);
+    const target = this.w - latency;
+    let n = Math.round(dt * sr);
+    if (Math.abs(target - this.read) > sr * 0.2) this.read = Math.max(0, target - n);
+    let end = this.read + n;
+    end += Math.round((target - end) * 0.08); // drift correction
+    end = clamp(end, this.read, this.w);
+    const start = this.read;
+    this.read = end;
+    return [start, end];
+  }
+
+  L(i) {
+    return this.l[i & this.mask];
+  }
+  R(i) {
+    return this.r[i & this.mask];
+  }
+}
+
+export class AudioInput extends EventTarget {
+  constructor(buffer) {
+    super();
+    this.buf = buffer;
+    this.ctx = null;
+    this.stream = null;
+    this.nodes = null;
+    this.kind = 'none';
+    this.label = '';
+    this.freq = null;
+    this.bands = { bass: 0, beat: 0 };
+    this.bassAvg = 0;
+    this.lastBeat = 0;
+  }
+
+  get active() {
+    return !!this.stream;
+  }
+
+  // Create the context synchronously inside the click handler, before any await.
+  context() {
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AC({ latencyHint: 'interactive' });
+      this.ready = this.ctx.audioWorklet.addModule('/js/tap-worklet.js');
+    }
+    return this.ctx;
+  }
+
+  async display(currentTab) {
+    if (!navigator.mediaDevices?.getDisplayMedia)
+      throw new Error('This browser cannot capture tab audio. Use Chrome or Edge, or pick an audio input.');
+    const ctx = this.context();
+    const resumed = ctx.resume();
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: 1, width: { ideal: 320 }, height: { ideal: 180 } },
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+        channelCount: { ideal: 2 },
+        suppressLocalAudioPlayback: false,
+      },
+      preferCurrentTab: currentTab,
+      selfBrowserSurface: currentTab ? 'include' : 'exclude',
+      systemAudio: 'include',
+      surfaceSwitching: 'include',
+    });
+    if (stream.getAudioTracks().length === 0) {
+      stream.getTracks().forEach((t) => t.stop());
+      throw new Error(
+        currentTab
+          ? 'No audio came through. In the share dialog, leave “Also share tab audio” switched on.'
+          : 'No audio came through. Pick a tab with “Share tab audio” on, or the entire screen with “Also share system audio”.'
+      );
+    }
+    await resumed;
+    await this.ready;
+    const surface = stream.getVideoTracks()[0]?.getSettings().displaySurface;
+    const label = currentTab ? 'This tab' : surface === 'monitor' ? 'System audio' : surface === 'browser' ? 'Shared tab' : 'Shared audio';
+    this.attach(stream, currentTab ? 'tab' : 'display', label);
+  }
+
+  async inputs() {
+    if (!navigator.mediaDevices?.enumerateDevices) return [];
+    const all = await navigator.mediaDevices.enumerateDevices();
+    return all.filter((d) => d.kind === 'audioinput');
+  }
+
+  async useInput(deviceId) {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Audio input is not available in this browser.');
+    const ctx = this.context();
+    const resumed = ctx.resume();
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        deviceId: deviceId ? { exact: deviceId } : undefined,
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+        channelCount: { ideal: 2 },
+      },
+    });
+    await resumed;
+    await this.ready;
+    const track = stream.getAudioTracks()[0];
+    this.attach(stream, 'input', track?.label?.replace(/\s*\(.*?\)\s*$/, '') || 'Audio input');
+  }
+
+  attach(stream, kind, label) {
+    this.detach(true);
+    const ctx = this.ctx;
+    const src = ctx.createMediaStreamSource(stream);
+    const tap = new AudioWorkletNode(ctx, 'scope-tap', {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+      channelCount: 2,
+      channelCountMode: 'explicit',
+      channelInterpretation: 'speakers',
+    });
+    tap.port.onmessage = (e) => this.buf.write(e.data.l, e.data.r);
+    const an = ctx.createAnalyser();
+    an.fftSize = 2048;
+    an.smoothingTimeConstant = 0.5;
+    // The tap must reach the destination to be pulled, but we never play the capture back.
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    src.connect(tap);
+    src.connect(an);
+    tap.connect(mute);
+    mute.connect(ctx.destination);
+
+    this.buf.reset(ctx.sampleRate);
+    const track = stream.getAudioTracks()[0];
+    track.addEventListener('ended', () => {
+      if (this.stream !== stream) return;
+      this.detach();
+      this.dispatchEvent(new Event('ended'));
+    });
+    this.nodes = { src, tap, an, mute };
+    this.stream = stream;
+    this.kind = kind;
+    this.label = label;
+    this.channels = track.getSettings?.().channelCount || 2;
+    this.freq = new Uint8Array(an.frequencyBinCount);
+  }
+
+  detach(quiet = false) {
+    if (this.nodes) {
+      const { src, tap, an, mute } = this.nodes;
+      tap.port.onmessage = null;
+      for (const n of [src, tap, an, mute]) {
+        try {
+          n.disconnect();
+        } catch {}
+      }
+    }
+    if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
+    this.nodes = null;
+    this.stream = null;
+    this.kind = 'none';
+    this.label = '';
+    if (!quiet) this.buf.reset();
+  }
+
+  /** Low-band energy and a beat impulse, for the album-art mode's pulse. */
+  update(dt) {
+    const b = this.bands;
+    if (!this.nodes) {
+      b.bass *= 0.9;
+      b.beat *= 0.85;
+      return b;
+    }
+    const an = this.nodes.an;
+    an.getByteFrequencyData(this.freq);
+    const binHz = this.ctx.sampleRate / an.fftSize;
+    const top = Math.max(2, Math.ceil(140 / binHz));
+    let s = 0;
+    for (let i = 1; i <= top; i++) s += this.freq[i];
+    const bass = s / (top * 255);
+    this.bassAvg += (bass - this.bassAvg) * Math.min(1, dt * 1.5);
+    const now = performance.now();
+    if (bass > this.bassAvg * 1.18 && bass > 0.3 && now - this.lastBeat > 240) {
+      b.beat = 1;
+      this.lastBeat = now;
+    } else {
+      b.beat *= Math.pow(0.02, dt);
+    }
+    b.bass = bass;
+    return b;
+  }
+}

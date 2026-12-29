@@ -1,0 +1,78 @@
+# Phosphor — oscilloscope for Spotify
+
+A web page that draws your music the way an XY oscilloscope does: the left
+channel moves the beam sideways, the right channel moves it up and down, and
+album covers are traced as single beam paths. A phosphor-style renderer adds
+glow, persistence, a graticule and CRT curvature.
+
+## How it works
+
+- **Audio:** Spotify does not let web pages read its audio, and its
+  audio-analysis endpoints return 403 for apps created after November 2024
+  (checked 2026-12-29). So the page captures audio itself, with
+  `getDisplayMedia` on its own tab, another tab or the whole screen, or with
+  `getUserMedia` on a loopback or line-in device. An AudioWorklet
+  (`web/js/tap-worklet.js`) streams every stereo sample into a ring buffer
+  (`audio.js`). Nothing leaves the browser.
+- **Spotify:** PKCE login in the browser (`auth.js`), using only the public
+  client ID in `web/config.js`. The client secret stays in `.env` and is never
+  served. The Web Playback SDK makes the tab a Spotify Connect device (this
+  needs Premium). Otherwise the page controls and follows whatever device is
+  active (`player.js`). The library panel (`library.js`) covers playlists,
+  Liked Songs, Recent, search, and album and playlist pages.
+- **Modes** (`scope.js`):
+  - **XY** (optional mid/side goniometer)
+  - **Phase:** the signal plotted against itself a moment later, which makes
+    shapes even from mono
+  - **Sweep:** a triggered waveform, with optional dual trace
+  - **Polar:** the waveform wrapped around a circle, with symmetry
+  - **Cover:** the album art drawn by the beam, with audio wobble and a beat
+    pulse
+- **Tracing** (`trace.js`): Canny-style edges, chained into strokes,
+  simplified, ordered by nearest neighbour, then resampled to exactly 4096
+  points so any two images can morph point for point (`cover.js`). Title cards
+  trace rendered text the same way.
+- **Renderer** (`renderer.js`): WebGL2. Each segment is an analytically
+  integrated Gaussian line, so a fast beam is dim and a slow one burns bright.
+  Then come a decay pass, two-level bloom and a tonemap.
+
+## Running it
+
+```sh
+./tools/write-config.sh       # web/config.js from .env (client ID only)
+docker compose up -d          # caddy:2-alpine on 127.0.0.1:8462 + the `web` network as `phosphor`
+```
+
+Code is bind-mounted read-only, so edits under `web/` are live after a browser
+reload. No rebuild is needed.
+
+The page needs a secure origin (for crypto.subtle, screen capture and the
+SDK). It also needs a redirect URI registered in the Spotify dashboard
+(Settings → Redirect URIs):
+
+- `https://scope.dylanime.com/callback` (public, behind the edge Caddy)
+- `http://127.0.0.1:8000/callback`, for local testing through an SSH tunnel:
+  `ssh -L 8000:127.0.0.1:8462 kanto`, then open http://127.0.0.1:8000.
+  Spotify rejects `localhost`, so the page redirects to 127.0.0.1.
+
+A development-mode Spotify app only lets accounts listed under
+**User Management** log in.
+
+Headless check: open `/?debug` to get `window.__phosphor`. The CDP scripts
+used during development drove the `nerv-debug` container. At 1440×900 its
+software GPU can drop the WebGL context, so test at about 1100×700.
+
+## Picking an audio source
+
+| Setup | Source |
+|---|---|
+| Playing in this tab (Premium, Chrome/Edge) | **This tab** (leave “share tab audio” on) |
+| open.spotify.com in another tab | **Another tab** |
+| Spotify desktop app on Windows | **Whole screen** + “Also share system audio” |
+| Desktop app on macOS / Linux | **Audio input** with BlackHole / a PipeWire monitor |
+| Firefox / Safari | **Audio input** only (no tab audio capture) |
+
+## Keys
+
+Space play/pause · Shift ←/→ previous/next · 1–5 modes · L library · / search ·
+K controls · A audio source · F fullscreen · H hide interface · S screenshot · ? help

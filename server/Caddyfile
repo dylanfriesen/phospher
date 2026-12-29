@@ -1,0 +1,26 @@
+# Static server for Phosphor (inside the container). The public edge Caddy at
+# /srv/gooner/caddy terminates TLS and proxies here as phosphor:8080.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:8080 {
+	root * /srv
+	encode zstd gzip
+
+	# Spotify redirects back to /callback; the page itself finishes the login.
+	rewrite /callback /index.html
+
+	header {
+		Content-Security-Policy "default-src 'self'; script-src 'self' https://sdk.scdn.co; frame-src https://sdk.scdn.co https://*.spotify.com; connect-src 'self' https://api.spotify.com https://accounts.spotify.com https://*.spotify.com https://i.scdn.co https://*.scdn.co https://*.spotifycdn.com wss://*.spotify.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		Permissions-Policy "camera=(), geolocation=(), payment=(), usb=()"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Cache-Control "no-cache"
+		-Server
+	}
+
+	file_server
+}

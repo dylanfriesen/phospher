@@ -1,0 +1,14 @@
+# scope.dylanime.com -- Phosphor, Spotify oscilloscope (/home/dylan/scope).
+# Static page with no secrets: the Spotify login is PKCE in the browser with
+# the public client ID. No endpoints of its own, so nothing here needs rate limiting.
+scope.dylanime.com {
+	encode zstd gzip
+	reverse_proxy phosphor:8080
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}

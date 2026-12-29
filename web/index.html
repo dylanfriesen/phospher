@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Phosphor — oscilloscope for Spotify</title>
+<meta name="description" content="Your music, drawn by an electron beam: a live XY oscilloscope with album covers traced in light.">
+<meta name="theme-color" content="#020403">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/css/app.css">
+<script src="/config.js"></script>
+<script type="module" src="/js/main.js"></script>
+</head>
+<body>
+<canvas id="scope" aria-label="Oscilloscope display"></canvas>
+<div id="fallback" class="fallback" hidden>
+  <h1>Phosphor needs WebGL 2</h1>
+  <p>Your browser or GPU driver doesn’t offer it. Try a current Chrome, Edge, Firefox or Safari, and make sure hardware acceleration is on.</p>
+</div>
+
+<header class="topbar chrome">
+  <div class="brand" aria-label="Phosphor">
+    <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14.5" fill="none" stroke="currentColor" stroke-opacity=".35"/><path d="M5 16c2.2-7 4.4-7 6.6 0s4.4 7 6.6 0 4.4-7 6.6 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <span class="brand-word">PHOSPHOR</span>
+  </div>
+
+  <nav class="modes" role="tablist" aria-label="Display mode">
+    <button role="tab" data-mode="xy" title="XY — left channel across, right channel up (1)">XY</button>
+    <button role="tab" data-mode="phase" title="Phase — signal against its own past (2)">Phase</button>
+    <button role="tab" data-mode="sweep" title="Sweep — classic waveform (3)">Sweep</button>
+    <button role="tab" data-mode="polar" title="Polar — waveform around a circle (4)">Polar</button>
+    <button role="tab" data-mode="cover" title="Cover — album art drawn by the beam (5)">Cover</button>
+  </nav>
+
+  <div class="top-actions">
+    <button class="pill source" id="btn-source" title="Signal input (A)"><span class="led"></span><span id="source-label">Demo signal</span></button>
+    <button class="btn primary sm guest-only" id="btn-login-top">Connect Spotify</button>
+    <button class="icon-btn" id="btn-library" data-icon="library" title="Library (L)" aria-label="Library" aria-pressed="false"></button>
+    <button class="icon-btn" id="btn-knobs" data-icon="sliders" title="Controls (K)" aria-label="Controls" aria-pressed="false"></button>
+    <button class="icon-btn hide-sm" id="btn-shot" data-icon="camera" title="Screenshot (S)" aria-label="Save screenshot"></button>
+    <button class="icon-btn hide-sm" id="btn-hide" data-icon="hide" title="Hide interface (H)" aria-label="Hide interface"></button>
+    <button class="icon-btn" id="btn-full" data-icon="expand" title="Fullscreen (F)" aria-label="Fullscreen"></button>
+  </div>
+</header>
+
+<div class="hud chrome" aria-hidden="true">
+  <div class="hud-row"><b id="hud-mode">XY</b><span id="hud-src">DEMO</span><span id="hud-gain">×1.0</span></div>
+  <div class="hud-row right"><span id="hud-l">L —</span><span id="hud-r">R —</span><span id="hud-corr">ρ —</span><span class="corr" title="Stereo correlation"><i id="corr-needle"></i></span></div>
+  <div class="hud-warn" id="hud-warn"></div>
+</div>
+
+<aside class="panel library chrome" id="library" aria-label="Library">
+  <div id="library-body" class="panel-body">
+    <div class="lib-empty">
+      <div class="eyebrow">Library</div>
+      <p>Connect Spotify to browse your playlists, liked songs and search.</p>
+      <button class="btn primary" id="btn-login-lib">Connect Spotify</button>
+    </div>
+  </div>
+</aside>
+
+<aside class="panel knobs chrome" id="knobs" aria-label="Controls">
+  <div class="panel-title"><span class="eyebrow">Controls</span></div>
+  <div id="knobs-body" class="panel-body knobs-body"></div>
+</aside>
+
+<footer class="transport chrome">
+  <div class="np">
+    <img id="np-art" class="np-art" alt="" hidden>
+    <div class="np-text">
+      <div class="np-title" id="np-title">Not connected</div>
+      <div class="np-artist" id="np-artist">Connect Spotify to play music</div>
+    </div>
+  </div>
+  <div class="tp-center">
+    <div class="tp-buttons">
+      <button class="icon-btn sm" id="tp-shuffle" data-icon="shuffle" title="Shuffle" aria-label="Shuffle"></button>
+      <button class="icon-btn" id="tp-prev" data-icon="prev" title="Previous (Shift ←)" aria-label="Previous"></button>
+      <button class="play-btn" id="tp-play" data-icon="play" title="Play / pause (Space)" aria-label="Play"></button>
+      <button class="icon-btn" id="tp-next" data-icon="next" title="Next (Shift →)" aria-label="Next"></button>
+      <button class="icon-btn sm" id="tp-repeat" data-icon="repeat" title="Repeat" aria-label="Repeat"></button>
+    </div>
+    <div class="tp-progress">
+      <span id="tp-pos" class="t">0:00</span>
+      <div class="bar" id="tp-bar" role="slider" tabindex="0" aria-label="Seek"><div class="track"><div class="fill" id="tp-fill"></div></div><div class="thumb"></div></div>
+      <span id="tp-dur" class="t">0:00</span>
+    </div>
+  </div>
+  <div class="tp-right">
+    <div class="dev-wrap">
+      <button class="pill sm" id="tp-device" data-icon="device" title="Choose a device"><span id="device-label">No device</span></button>
+      <div class="popover" id="device-pop" hidden></div>
+    </div>
+    <div class="vol">
+      <button class="icon-btn sm" id="tp-mute" data-icon="volume" aria-label="Mute"></button>
+      <input type="range" id="tp-vol" min="0" max="100" value="70" aria-label="Volume">
+    </div>
+  </div>
+</footer>
+
+<section class="welcome" id="welcome" hidden>
+  <div class="welcome-card">
+    <div class="eyebrow">CH1 · CH2 · X–Y</div>
+    <h1>Phosphor</h1>
+    <p class="lede">Your music, drawn by an electron beam.</p>
+    <p>The left channel moves the beam sideways, the right channel moves it up and down. Album covers are traced in light, and the trace fades the way a real phosphor screen does.</p>
+    <div class="welcome-actions">
+      <button class="btn primary" id="btn-login">Connect Spotify</button>
+      <button class="btn ghost" id="btn-demo">Just watch</button>
+    </div>
+    <p class="fine">Playing here needs Spotify Premium. Works best in Chrome or Edge on a computer.</p>
+  </div>
+</section>
+
+<dialog id="source-dialog" class="sheet" aria-labelledby="source-title">
+  <header class="sheet-head">
+    <h2 id="source-title">Signal input</h2>
+    <button class="icon-btn sm" id="source-close" data-icon="close" aria-label="Close"></button>
+  </header>
+  <p class="sheet-intro">Spotify doesn’t hand its audio to web pages, so Phosphor listens to what your computer plays instead.</p>
+  <div class="source-options">
+    <button class="source-opt" data-source="tab" data-needs="display">
+      <b>This tab</b><span>Play music here, then share this tab with its audio. The best option.</span><em>Recommended</em>
+    </button>
+    <button class="source-opt" data-source="display" data-needs="display">
+      <b>Another tab or the whole screen</b><span>Pick open.spotify.com in another tab, or (on Windows) the entire screen with “Also share system audio” for the desktop app.</span>
+    </button>
+    <div class="source-opt input">
+      <b>Audio input</b><span>A loopback device (BlackHole, VB-Cable, a PipeWire monitor) or a real line-in.</span>
+      <div class="row"><select id="input-select" aria-label="Input device"></select><button class="btn sm" data-source="input">Use</button></div>
+    </div>
+    <button class="source-opt" data-source="demo">
+      <b>Demo signal</b><span>Built-in figures. No audio needed.</span>
+    </button>
+  </div>
+  <footer class="sheet-foot">
+    <p class="fine" id="source-note"></p>
+    <button class="btn ghost sm" data-source="off">Turn off</button>
+  </footer>
+</dialog>
+
+<div class="help" id="help" hidden>
+  <div class="help-card">
+    <div class="eyebrow">Keyboard</div>
+    <dl>
+      <dt>Space</dt><dd>Play / pause</dd>
+      <dt>Shift ← →</dt><dd>Previous / next</dd>
+      <dt>1 – 5</dt><dd>Display mode</dd>
+      <dt>L</dt><dd>Library</dd>
+      <dt>/</dt><dd>Search</dd>
+      <dt>K</dt><dd>Controls</dd>
+      <dt>A</dt><dd>Signal input</dd>
+      <dt>F</dt><dd>Fullscreen</dd>
+      <dt>H</dt><dd>Hide interface</dd>
+      <dt>S</dt><dd>Screenshot</dd>
+    </dl>
+    <button class="btn ghost sm" id="help-close">Close</button>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>

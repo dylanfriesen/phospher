@@ -1,0 +1,429 @@
+// WebGL2 phosphor renderer.
+//
+// Each frame:
+//   1. fade the accumulation buffer (phosphor persistence),
+//   2. add every beam segment as an analytically-integrated Gaussian line
+//      (a segment the beam crosses quickly spreads the same energy over more
+//      pixels, so fast moves are dim and slow ones burn — like a real CRT),
+//   3. blur two downsampled copies for glow,
+//   4. tonemap to a phosphor colour, draw the graticule, curvature, vignette.
+
+const BREAK = 1e6; // a point at x >= 1e5 breaks the trace (beam blanked)
+export { BREAK };
+
+const VS_BEAM = `#version 300 es
+precision highp float;
+layout(location=0) in vec2 aA;
+layout(location=1) in vec2 aB;
+uniform vec2 uRes;
+uniform vec2 uCenter;
+uniform vec2 uScale;
+uniform float uSigma;
+out vec2 vUV;
+out float vLen;
+void main() {
+  if (abs(aA.x) > 1e5 || abs(aB.x) > 1e5) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vUV = vec2(0.0); vLen = 0.0;
+    return;
+  }
+  vec2 a = uCenter + aA * uScale;
+  vec2 b = uCenter + aB * uScale;
+  vec2 d = b - a;
+  float L = length(d);
+  vec2 dir = L > 1e-4 ? d / L : vec2(1.0, 0.0);
+  vec2 nrm = vec2(-dir.y, dir.x);
+  float r = uSigma * 3.6;
+  int id = gl_VertexID;
+  float sx = (id == 0 || id == 2) ? -r : L + r;
+  float sy = (id < 2) ? -r : r;
+  vec2 p = a + dir * sx + nrm * sy;
+  vUV = vec2(sx, sy);
+  vLen = L;
+  gl_Position = vec4(p / uRes * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const FS_BEAM = `#version 300 es
+precision highp float;
+in vec2 vUV;
+in float vLen;
+uniform float uSigma;
+uniform float uIntensity;
+out vec4 o;
+float erf1(float x) {
+  float s = sign(x), a = abs(x);
+  float t = 1.0 + (0.278393 + (0.230389 + (0.000972 + 0.078108 * a) * a) * a) * a;
+  t *= t;
+  return s - s / (t * t);
+}
+void main() {
+  float s = uSigma;
+  float u = vUV.x, v = vUV.y;
+  float val;
+  if (vLen < 0.35) {
+    val = exp(-(u * u + v * v) / (2.0 * s * s));
+  } else {
+    float k = 0.70710678 / s;
+    val = exp(-v * v / (2.0 * s * s)) * (erf1(u * k) - erf1((u - vLen) * k)) * (1.25331414 * s / vLen);
+  }
+  o = vec4(vec3(val * uIntensity), 1.0);
+}`;
+
+const VS_QUAD = `#version 300 es
+out vec2 vUv;
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  vUv = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const FS_DECAY = `#version 300 es
+precision highp float;
+uniform float uDecay;
+out vec4 o;
+void main() { o = vec4(0.0, 0.0, 0.0, uDecay); }`;
+
+const FS_BLUR = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uTex;
+uniform vec2 uDir;
+out vec4 o;
+void main() {
+  vec4 c = texture(uTex, vUv) * 0.2270270270;
+  c += texture(uTex, vUv + uDir * 1.3846153846) * 0.3162162162;
+  c += texture(uTex, vUv - uDir * 1.3846153846) * 0.3162162162;
+  c += texture(uTex, vUv + uDir * 3.2307692308) * 0.0702702703;
+  c += texture(uTex, vUv - uDir * 3.2307692308) * 0.0702702703;
+  o = c;
+}`;
+
+const FS_FINAL = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uAccum;
+uniform sampler2D uBloom1;
+uniform sampler2D uBloom2;
+uniform vec2 uRes;
+uniform vec4 uRect;      // centre.xy, half-size.xy in pixels
+uniform vec3 uTint;
+uniform float uExposure;
+uniform float uBloom;
+uniform float uGrat;
+uniform float uCurve;
+uniform float uTime;
+uniform float uDpr;
+uniform float uFlash;
+out vec4 o;
+
+float hash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float line(float t) {
+  float w = max(fwidth(t), 1e-5);
+  float d = abs(fract(t + 0.5) - 0.5) / w;
+  return 1.0 - smoothstep(0.35, 1.25, d);
+}
+
+void main() {
+  vec2 c = vUv * 2.0 - 1.0;
+  float aspect = uRes.x / uRes.y;
+  vec2 cc = vec2(c.x * aspect, c.y);
+  vec2 uv = vUv;
+  if (uCurve > 0.0) {
+    float r2 = dot(cc, cc) / (1.0 + aspect * aspect);
+    uv = (c * (1.0 + uCurve * 0.045 * r2)) * 0.5 + 0.5;
+  }
+
+  float I = texture(uAccum, uv).r;
+  float B = texture(uBloom1, uv).r * 0.55 + texture(uBloom2, uv).r * 0.85;
+  float E = (I + B * uBloom) * uExposure * (1.0 + uFlash * 0.18);
+  vec3 col = 1.0 - exp(-E * uTint * 1.9);
+
+  // Graticule: 10 x 8 divisions, minor ticks on the centre axes.
+  vec2 px = uv * uRes;
+  vec2 rel = (px - uRect.xy) / uRect.zw;
+  vec2 dv = (rel * 0.5 + 0.5) * vec2(10.0, 8.0);
+  float edgeX = 1.0 - smoothstep(1.0, 1.0 + 1.5 / uRect.z, abs(rel.x));
+  float edgeY = 1.0 - smoothstep(1.0, 1.0 + 1.5 / uRect.w, abs(rel.y));
+  float inside = edgeX * edgeY;
+  float g = max(line(dv.x), line(dv.y)) * inside;
+  float tickH = line(dv.x * 5.0) * (1.0 - smoothstep(3.0 * uDpr, 4.5 * uDpr, abs(px.y - uRect.y))) * edgeX;
+  float tickV = line(dv.y * 5.0) * (1.0 - smoothstep(3.0 * uDpr, 4.5 * uDpr, abs(px.x - uRect.x))) * edgeY;
+  float axes = max(tickH, tickV);
+  float grat = max(g * 0.55, axes * 0.75) * uGrat;
+  vec3 gratCol = mix(vec3(0.45, 0.62, 0.55), uTint, 0.35) * 0.16;
+  col += gratCol * grat * (1.0 - col);
+
+  // Glass: a faint lift in the middle, vignette at the edges, film grain.
+  float r = length(cc) / max(aspect, 1.0);
+  vec3 glass = mix(vec3(0.010, 0.016, 0.014), uTint * 0.006, 0.5) * (1.0 - r * 0.6);
+  col += glass;
+  col *= 1.0 - 0.42 * pow(clamp(r * 0.82, 0.0, 1.0), 2.2);
+  col += (hash(gl_FragCoord.xy + fract(uTime * 7.13) * 917.0) - 0.5) * 0.012;
+
+  col = pow(max(col, 0.0), vec3(0.86));
+  o = vec4(col, 1.0);
+}`;
+
+function compile(gl, type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(s);
+    gl.deleteShader(s);
+    throw new Error(`shader: ${log}`);
+  }
+  return s;
+}
+
+function program(gl, vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`link: ${gl.getProgramInfoLog(p)}`);
+  const u = {};
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) {
+    const info = gl.getActiveUniform(p, i);
+    u[info.name] = gl.getUniformLocation(p, info.name);
+  }
+  return { p, u };
+}
+
+export class Renderer {
+  constructor(canvas) {
+    const gl = canvas.getContext('webgl2', {
+      antialias: false,
+      alpha: false,
+      depth: false,
+      stencil: false,
+      premultipliedAlpha: false,
+      preserveDrawingBuffer: false,
+      powerPreference: 'high-performance',
+    });
+    if (!gl) throw new Error('WebGL2 is not available in this browser.');
+    this.gl = gl;
+    this.canvas = canvas;
+    this.hdr = !!gl.getExtension('EXT_color_buffer_float');
+    this.w = 0;
+    this.h = 0;
+    this.dpr = 1;
+    this.rect = { cx: 0, cy: 0, hw: 1, hh: 1 };
+
+    this.lost = false;
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.lost = true;
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.targets = null;
+      this.capacity = 0;
+      this.init();
+      this.lost = false;
+    });
+    this.init();
+  }
+
+  init() {
+    const gl = this.gl;
+    this.hdr = !!gl.getExtension('EXT_color_buffer_float');
+    this.beam = program(gl, VS_BEAM, FS_BEAM);
+    this.decay = program(gl, VS_QUAD, FS_DECAY);
+    this.blur = program(gl, VS_QUAD, FS_BLUR);
+    this.final = program(gl, VS_QUAD, FS_FINAL);
+
+    this.vbo = gl.createBuffer();
+    this.capacity = 0;
+    this.vao = gl.createVertexArray();
+    gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
+    gl.vertexAttribDivisor(0, 1);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 8, 8);
+    gl.vertexAttribDivisor(1, 1);
+    this.quadVao = gl.createVertexArray();
+    gl.bindVertexArray(null);
+
+    this.targets = null;
+    this.w = 0;
+    this.resize();
+  }
+
+  target(w, h) {
+    const gl = this.gl;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    if (this.hdr) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    return { tex, fbo, w, h };
+  }
+
+  freeTargets() {
+    if (!this.targets) return;
+    const gl = this.gl;
+    for (const t of Object.values(this.targets)) {
+      gl.deleteTexture(t.tex);
+      gl.deleteFramebuffer(t.fbo);
+    }
+    this.targets = null;
+  }
+
+  resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(2, Math.round(this.canvas.clientWidth * dpr));
+    const h = Math.max(2, Math.round(this.canvas.clientHeight * dpr));
+    if (w === this.w && h === this.h && this.targets) return;
+    this.dpr = dpr;
+    this.w = this.canvas.width = w;
+    this.h = this.canvas.height = h;
+    this.freeTargets();
+    const hw = Math.max(1, w >> 1),
+      hh = Math.max(1, h >> 1);
+    const qw = Math.max(1, w >> 2),
+      qh = Math.max(1, h >> 2);
+    this.targets = {
+      accum: this.target(w, h),
+      a: this.target(hw, hh),
+      b: this.target(hw, hh),
+      c: this.target(qw, qh),
+      d: this.target(qw, qh),
+    };
+  }
+
+  /** Fit the 10x8 graticule into the area left free by the UI (insets in CSS px). */
+  layout(ins) {
+    const d = this.dpr;
+    const W = this.w,
+      H = this.h;
+    const l = ins.left * d,
+      r = ins.right * d,
+      t = ins.top * d,
+      b = ins.bottom * d;
+    const aw = Math.max(80, W - l - r),
+      ah = Math.max(64, H - t - b);
+    const hw = Math.min(aw * 0.47, ah * 0.46 * 1.25);
+    this.rect = { cx: l + aw / 2, cy: b + ah / 2, hw, hh: hw * 0.8 };
+    return this.rect;
+  }
+
+  /** Pixels per scope unit: square modes use the vertical half-size on both axes. */
+  unitPx(square) {
+    return square ? [this.rect.hh, this.rect.hh] : [this.rect.hw, this.rect.hh];
+  }
+
+  upload(points, count) {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+    const bytes = count * 8;
+    if (bytes > this.capacity) {
+      this.capacity = Math.max(bytes, this.capacity * 2, 1 << 16);
+      gl.bufferData(gl.ARRAY_BUFFER, this.capacity, gl.DYNAMIC_DRAW);
+    }
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, points, 0, count * 2);
+  }
+
+  pass(prog, target) {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null);
+    gl.viewport(0, 0, target ? target.w : this.w, target ? target.h : this.h);
+    gl.useProgram(prog.p);
+  }
+
+  blurPass(src, dst, dx, dy) {
+    const gl = this.gl;
+    this.pass(this.blur, dst);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, src.tex);
+    gl.uniform1i(this.blur.u.uTex, 0);
+    gl.uniform2f(this.blur.u.uDir, dx / src.w, dy / src.h);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  clear() {
+    const gl = this.gl;
+    for (const t of Object.values(this.targets)) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+  }
+
+  render(f) {
+    if (this.lost) return;
+    const gl = this.gl;
+    const T = this.targets;
+    gl.bindVertexArray(this.quadVao);
+    gl.disable(gl.DEPTH_TEST);
+
+    // 1. persistence
+    gl.enable(gl.BLEND);
+    this.pass(this.decay, T.accum);
+    gl.blendFunc(gl.ZERO, gl.SRC_ALPHA);
+    gl.uniform1f(this.decay.u.uDecay, f.decay);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // 2. beam
+    if (f.count > 1) {
+      this.upload(f.points, f.count);
+      gl.bindVertexArray(this.vao);
+      this.pass(this.beam, T.accum);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      const u = this.beam.u;
+      gl.uniform2f(u.uRes, this.w, this.h);
+      gl.uniform2f(u.uCenter, this.rect.cx, this.rect.cy);
+      gl.uniform2f(u.uScale, f.scale[0], f.scale[1]);
+      gl.uniform1f(u.uSigma, f.sigma);
+      gl.uniform1f(u.uIntensity, f.intensity);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.count - 1);
+      gl.bindVertexArray(this.quadVao);
+    }
+    gl.disable(gl.BLEND);
+
+    // 3. glow
+    this.blurPass(T.accum, T.a, 1.2, 0);
+    this.blurPass(T.a, T.b, 0, 1.2);
+    this.blurPass(T.b, T.c, 1.6, 0);
+    this.blurPass(T.c, T.d, 0, 1.6);
+
+    // 4. composite
+    this.pass(this.final, null);
+    const u = this.final.u;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, T.accum.tex);
+    gl.uniform1i(u.uAccum, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, T.b.tex);
+    gl.uniform1i(u.uBloom1, 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, T.d.tex);
+    gl.uniform1i(u.uBloom2, 2);
+    gl.uniform2f(u.uRes, this.w, this.h);
+    const R = this.rect;
+    gl.uniform4f(u.uRect, R.cx, R.cy, R.hw, R.hh);
+    gl.uniform3f(u.uTint, f.tint[0], f.tint[1], f.tint[2]);
+    gl.uniform1f(u.uExposure, f.exposure);
+    gl.uniform1f(u.uBloom, f.bloom);
+    gl.uniform1f(u.uGrat, f.graticule);
+    gl.uniform1f(u.uCurve, f.curve ? 1 : 0);
+    gl.uniform1f(u.uTime, f.time);
+    gl.uniform1f(u.uDpr, this.dpr);
+    gl.uniform1f(u.uFlash, f.flash || 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+}
