@@ -49,6 +49,8 @@ in vec2 vUV;
 in float vLen;
 uniform float uSigma;
 uniform float uIntensity;
+uniform float uVel;  // 1: a real beam (brightness ~ 1/speed); 0: even brightness
+uniform float uLref; // the frame's typical segment length in px
 out vec4 o;
 float erf1(float x) {
   float s = sign(x), a = abs(x);
@@ -66,7 +68,9 @@ void main() {
     float k = 0.70710678 / s;
     val = exp(-v * v / (2.0 * s * s)) * (erf1(u * k) - erf1((u - vLen) * k)) * (1.25331414 * s / vLen);
   }
-  o = vec4(vec3(val * uIntensity), 1.0);
+  val *= pow(clamp(vLen / uLref, 0.05, 3.0), 1.0 - uVel);
+  float e = val * uIntensity;
+  o = vec4(e, e, 0.0, 1.0);
 }`;
 
 const VS_QUAD = `#version 300 es
@@ -79,9 +83,10 @@ void main() {
 
 const FS_DECAY = `#version 300 es
 precision highp float;
-uniform float uDecay;
+uniform float uDecay; // the long trail
+uniform float uFlash; // the short flash layer
 out vec4 o;
-void main() { o = vec4(0.0, 0.0, 0.0, uDecay); }`;
+void main() { o = vec4(uDecay, uFlash, 1.0, uDecay); }`;
 
 const FS_FLOOR = `#version 300 es
 precision highp float;
@@ -121,6 +126,8 @@ uniform float uCurve;
 uniform float uTime;
 uniform float uDpr;
 uniform float uFlash;
+uniform float uAfter;  // flash layer strength (afterglow)
+uniform float uGStyle; // 0 full, 1 centre cross, 2 frame, 3 off
 out vec4 o;
 
 float hash(vec2 p) {
@@ -148,6 +155,12 @@ void main() {
   float B = texture(uBloom1, uv).r * 0.55 + texture(uBloom2, uv).r * 0.85;
   float E = (I + B * uBloom) * uExposure * (1.0 + uFlash * 0.18);
   vec3 col = 1.0 - exp(-E * uTint * 1.9);
+  if (uAfter > 0.0) {
+    // The flash layer: a blue-white beam head that dies in a few frames, over the long trail.
+    float F = texture(uAccum, uv).g + (texture(uBloom1, uv).g * 0.55 + texture(uBloom2, uv).g * 0.85) * uBloom * 0.6;
+    vec3 flash = 1.0 - exp(-F * uExposure * vec3(0.8, 0.95, 1.3) * 1.7);
+    col = 1.0 - (1.0 - col) * (1.0 - flash * uAfter);
+  }
 
   // Graticules (one per screen; 10 x 8 normally, wider on ultrawide), minor ticks on the centre axes.
   vec2 px = uv * uRes;
@@ -159,10 +172,27 @@ void main() {
     vec2 dv = (rel * 0.5 + 0.5) * uDiv[i];
     float edgeX = 1.0 - smoothstep(1.0, 1.0 + 1.5 / R.z, abs(rel.x));
     float edgeY = 1.0 - smoothstep(1.0, 1.0 + 1.5 / R.w, abs(rel.y));
-    float g = max(line(dv.x), line(dv.y)) * edgeX * edgeY;
+    float grid = max(line(dv.x), line(dv.y)) * edgeX * edgeY;
     float tickH = line(dv.x * 5.0) * (1.0 - smoothstep(3.0 * uDpr, 4.5 * uDpr, abs(px.y - R.y))) * edgeX;
     float tickV = line(dv.y * 5.0) * (1.0 - smoothstep(3.0 * uDpr, 4.5 * uDpr, abs(px.x - R.x))) * edgeY;
-    grat = max(grat, max(g * 0.55, max(tickH, tickV) * 0.75));
+    float ticks = max(tickH, tickV) * 0.75;
+    float g;
+    if (uGStyle < 0.5) {
+      g = max(grid * 0.55, ticks);
+    } else if (uGStyle < 1.5) {
+      float cxl = (1.0 - smoothstep(0.4, 1.4, abs(px.x - R.x) / uDpr)) * edgeY;
+      float cyl = (1.0 - smoothstep(0.4, 1.4, abs(px.y - R.y) / uDpr)) * edgeX;
+      g = max(max(cxl, cyl) * 0.55, ticks);
+    } else if (uGStyle < 2.5) {
+      float ex = 1.0 - smoothstep(1.0 + 2.0 / R.z, 1.0 + 4.0 / R.z, abs(rel.x));
+      float ey = 1.0 - smoothstep(1.0 + 2.0 / R.w, 1.0 + 4.0 / R.w, abs(rel.y));
+      float fx = (1.0 - smoothstep(0.4, 1.4, abs(abs(px.x - R.x) - R.z) / uDpr)) * ey;
+      float fy = (1.0 - smoothstep(0.4, 1.4, abs(abs(px.y - R.y) - R.w) / uDpr)) * ex;
+      g = max(max(fx, fy) * 0.65, ticks);
+    } else {
+      g = 0.0;
+    }
+    grat = max(grat, g);
   }
   grat *= uGrat;
   vec3 gratCol = mix(vec3(0.45, 0.62, 0.55), uTint, 0.35) * 0.16;
@@ -413,8 +443,9 @@ export class Renderer {
     // 1. persistence
     gl.enable(gl.BLEND);
     this.pass(this.decay, T.accum);
-    gl.blendFunc(gl.ZERO, gl.SRC_ALPHA);
+    gl.blendFunc(gl.ZERO, gl.SRC_COLOR);
     gl.uniform1f(this.decay.u.uDecay, f.decay);
+    gl.uniform1f(this.decay.u.uFlash, f.flashDecay ?? 0.4);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (!this.hdr) {
       // 8-bit buffers round small values back up forever; knock off one step per frame.
@@ -436,7 +467,9 @@ export class Renderer {
       const u = this.beam.u;
       gl.uniform2f(u.uRes, this.w, this.h);
       gl.uniform1f(u.uSigma, f.sigma);
+      gl.uniform1f(u.uVel, f.velocity ?? 1);
       for (const tr of traces) {
+        gl.uniform1f(u.uLref, Math.max(0.05, tr.lref || 1));
         const R = this.rects?.[tr.screen ?? 0] || this.rect;
         gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, tr.offset * 8);
         gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 8, tr.offset * 8 + 8);
@@ -485,6 +518,8 @@ export class Renderer {
     gl.uniform1f(u.uTime, f.time);
     gl.uniform1f(u.uDpr, this.dpr);
     gl.uniform1f(u.uFlash, f.flash || 0);
+    gl.uniform1f(u.uAfter, f.afterglow || 0);
+    gl.uniform1f(u.uGStyle, { full: 0, cross: 1, frame: 2, off: 3 }[f.gratStyle] ?? 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 }

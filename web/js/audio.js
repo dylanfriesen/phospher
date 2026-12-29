@@ -18,15 +18,51 @@ export class SignalBuffer {
     this.r.fill(0);
     this.w = 0;
     this.read = 0;
+    this.setFilters(this.filters || {});
+  }
+
+  /**
+   * Signal conditioning, applied as samples arrive so every mode sees the same signal:
+   * ac: a 4 Hz DC blocker (AC coupling); lowpass: a 2-pole Butterworth low-pass in Hz (0 = off).
+   */
+  setFilters({ ac = false, lowpass = 0 } = {}) {
+    this.filters = { ac, lowpass };
+    this.dcR = 1 - (2 * Math.PI * 4) / this.sampleRate;
+    this.dc = [0, 0, 0, 0]; // x1, y1 for L then R
+    this.bq = null;
+    if (lowpass > 0 && lowpass < this.sampleRate * 0.45) {
+      const w0 = (2 * Math.PI * lowpass) / this.sampleRate;
+      const cs = Math.cos(w0), al = Math.sin(w0) / (2 * Math.SQRT1_2);
+      const a0 = 1 + al;
+      this.bq = { b0: (1 - cs) / 2 / a0, b1: (1 - cs) / a0, b2: (1 - cs) / 2 / a0, a1: (-2 * cs) / a0, a2: (1 - al) / a0 };
+      this.bs = [0, 0, 0, 0]; // transposed direct form II state: z1, z2 for L then R
+    }
   }
 
   write(l, r) {
     const m = this.mask;
     const n = l.length;
+    const ac = this.filters?.ac, q = this.bq, dc = this.dc, R = this.dcR, z = this.bs;
     for (let i = 0; i < n; i++) {
+      let a = l[i], b = r[i];
+      if (ac) {
+        const ya = a - dc[0] + R * dc[1];
+        dc[0] = a; dc[1] = ya; a = ya;
+        const yb = b - dc[2] + R * dc[3];
+        dc[2] = b; dc[3] = yb; b = yb;
+      }
+      if (q) {
+        const ya = q.b0 * a + z[0];
+        z[0] = q.b1 * a - q.a1 * ya + z[1];
+        z[1] = q.b2 * a - q.a2 * ya;
+        const yb = q.b0 * b + z[2];
+        z[2] = q.b1 * b - q.a1 * yb + z[3];
+        z[3] = q.b2 * b - q.a2 * yb;
+        a = ya; b = yb;
+      }
       const j = (this.w + i) & m;
-      this.l[j] = l[i];
-      this.r[j] = r[i];
+      this.l[j] = a;
+      this.r[j] = b;
     }
     this.w += n;
   }

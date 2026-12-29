@@ -33,6 +33,10 @@
   </nav>
 
   <div class="top-actions">
+    <div class="runbar" role="group" aria-label="Acquisition">
+      <button class="run" id="btn-run" data-state="run" title="Run / Stop (R)" aria-pressed="false"><i class="led"></i><span>Run</span></button>
+      <button class="single" id="btn-single" title="Single: one frame, then hold (Shift+R)">Single</button>
+    </div>
     <button class="pill source" id="btn-source" title="Signal input (A)"><span class="led"></span><span id="source-label">Demo signal</span></button>
     <button class="btn primary sm guest-only" id="btn-login-top">Connect Spotify</button>
     <button class="icon-btn" id="btn-library" data-icon="library" title="Library (L)" aria-label="Library" aria-pressed="false"></button>
@@ -42,6 +46,9 @@
     <button class="icon-btn" id="btn-full" data-icon="expand" title="Fullscreen (F)" aria-label="Fullscreen"></button>
   </div>
 </header>
+
+<div class="readout chrome" id="readout" aria-hidden="true"></div>
+<div class="vflash" id="vflash" aria-live="polite"></div>
 
 <div class="hud chrome" aria-hidden="true">
   <div class="hud-row"><b id="hud-mode">XY</b><span id="hud-src">DEMO</span><span id="hud-gain">×1.0</span></div>
@@ -60,7 +67,6 @@
 </aside>
 
 <aside class="panel knobs chrome" id="knobs" aria-label="Controls">
-  <div class="panel-title"><span class="eyebrow">Controls</span></div>
   <div id="knobs-body" class="panel-body knobs-body"></div>
 </aside>
 
@@ -154,6 +160,10 @@
       <dt>H</dt><dd>Hide interface</dd>
       <dt>S</dt><dd>Screenshot</dd>
       <dt>C</dt><dd>Cover style: lines / spiral</dd>
+      <dt>R</dt><dd>Run / stop (hold the picture)</dd>
+      <dt>Shift R</dt><dd>Single frame</dd>
+      <dt>0</dt><dd>Reset position, zoom, rotation</dd>
+      <dt>Screen</dt><dd>Scroll zoom · drag move · Shift-drag rotate · double-click reset</dd>
     </dl>
     <button class="btn ghost sm" id="help-close">Close</button>
   </div>

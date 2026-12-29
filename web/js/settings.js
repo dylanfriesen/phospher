@@ -14,22 +14,46 @@ export const DEFAULTS = Object.freeze({
   smooth: 4,
   ultraLayout: 'wide', // on a 21:9+ window: 'wide' grid, 'three' screens, or 'off'
   tint: 'p31',
+  velocity: 1, // 1 = a real beam (fast moves dim), 0 = even brightness everywhere
+  afterglow: 0, // P7-style: a short blue-white flash at the beam head over the long trail
+  gratStyle: 'full', // full | cross | frame | off
+  readout: true,
   // input
   autoGain: true,
   gain: 1,
+  // channels (CH1 = left = X, CH2 = right = Y)
+  ch1Gain: 1,
+  ch2Gain: 1,
+  ch1Pos: 0,
+  ch2Pos: 0,
+  ch1Inv: false,
+  ch2Inv: false,
+  swapXY: false,
+  coupling: 'dc', // ac removes any DC offset
+  lowpass: 0, // Hz, 0 = off
+  rotation: 0, // degrees, XY and Phase
+  zoom: 1,
+  // timebase and trigger (Sweep and Polar)
+  trigSource: 'mid', // mid | l | r
+  trigSlope: 'rise', // rise | fall
+  trigLevel: 0, // screen units, -1..1
+  trigMode: 'auto', // auto | normal
+  hPos: 0, // -1..1 of the window: negative shows what came before the trigger
+  mag10: false,
   // modes
   rotate: false,
   tau: 22,
   timeDiv: 2,
   dual: false,
   symmetry: 1,
+  echo: 0, // Polar: rings of the waveform from earlier, spreading outward, 0..1
   detail: 0.55,
   wobble: 0.3,
   pulse: 0.6,
   titleCards: true,
   coverStyle: 'lines',
   // behaviour
-  autoMode: true,
+  autoPick: false, // auto mode: XY or Phase per song. Off: the mode you pick stays put
 });
 
 export const MODES = [
@@ -62,6 +86,14 @@ function load() {
     if (out.tint && !TINTS[out.tint]) delete out.tint;
     if (out.coverStyle && !['lines', 'spiral'].includes(out.coverStyle)) delete out.coverStyle;
     if (out.ultraLayout && !['wide', 'three', 'off'].includes(out.ultraLayout)) delete out.ultraLayout;
+    const choices = {
+      gratStyle: ['full', 'cross', 'frame', 'off'],
+      coupling: ['ac', 'dc'],
+      trigSource: ['mid', 'l', 'r'],
+      trigSlope: ['rise', 'fall'],
+      trigMode: ['auto', 'normal'],
+    };
+    for (const [k, ok] of Object.entries(choices)) if (out[k] && !ok.includes(out[k])) delete out[k];
     if (out.smooth && ![1, 2, 4, 8].includes(out.smooth)) delete out.smooth;
     return out;
   } catch {
@@ -90,4 +122,62 @@ export function resetSettings() {
   const mode = settings.mode;
   for (const k of Object.keys(DEFAULTS)) if (k !== 'mode') set(k, DEFAULTS[k]);
   set('mode', mode);
+}
+
+// ---- looks: built-in presets, your own, and share links ---------------------
+
+/** The settings a "look" carries: how it draws, not how the signal is wired. */
+export const LOOK_KEYS = [
+  'intensity', 'persistence', 'beam', 'bloom', 'graticule', 'gratStyle', 'curve', 'tint',
+  'smooth', 'velocity', 'afterglow', 'readout', 'pulse', 'wobble',
+];
+
+export const PRESETS = [
+  { id: 'classic', name: 'Classic', desc: 'Green P31 tube, the defaults', values: {} },
+  { id: 'crisp', name: 'Crisp', desc: 'Sharp beam, short trails. Best for oscilloscope music', values: { persistence: 0.28, bloom: 0.35, beam: 0.85, smooth: 8, intensity: 1.15, curve: false } },
+  { id: 'dreamy', name: 'Dreamy', desc: 'Long trails that glow and drift', values: { persistence: 0.9, bloom: 1.9, beam: 1.6, intensity: 0.9, afterglow: 0.3 } },
+  { id: 'club', name: 'Club', desc: 'Bright and punchy, pulses with the beat', values: { intensity: 1.7, bloom: 2.1, persistence: 0.7, pulse: 1, wobble: 0.6, tint: 'rose', velocity: 0.55 } },
+  { id: 'lab', name: 'Lab', desc: 'Clean instrument look with every readout', values: { tint: 'p7', bloom: 0.25, graticule: 1, curve: false, readout: true, persistence: 0.5 } },
+  { id: 'vintage', name: 'Vintage', desc: 'Amber tube with a warm afterglow', values: { tint: 'p3', curve: true, afterglow: 0.55, persistence: 0.75, bloom: 1.1, beam: 1.4 } },
+  { id: 'p7', name: 'Radar', desc: 'P7 phosphor: a blue-white flash, a long yellow-green tail', values: { tint: 'p31', afterglow: 0.85, persistence: 0.93, bloom: 0.9, velocity: 0.8 } },
+];
+
+export function applyLook(values) {
+  for (const k of LOOK_KEYS) set(k, k in values ? values[k] : DEFAULTS[k]);
+}
+
+export function currentLook() {
+  const out = {};
+  for (const k of LOOK_KEYS) if (settings[k] !== DEFAULTS[k]) out[k] = settings[k];
+  return out;
+}
+
+/** The look in a URL-safe string, for share links (#look=...). Only known keys of the right type survive decoding. */
+export function encodeLook(look = currentLook()) {
+  return btoa(JSON.stringify(look)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function decodeLook(str) {
+  try {
+    const raw = JSON.parse(atob(str.replace(/-/g, '+').replace(/_/g, '/')));
+    const out = {};
+    for (const k of LOOK_KEYS) if (k in raw && typeof raw[k] === typeof DEFAULTS[k]) out[k] = raw[k];
+    if (out.tint && !TINTS[out.tint]) delete out.tint;
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+const USER_KEY = 'phosphor.looks.v1';
+export function userLooks() {
+  try {
+    const l = JSON.parse(localStorage.getItem(USER_KEY) || '[]');
+    return Array.isArray(l) ? l.filter((x) => x && typeof x.name === 'string' && x.values) : [];
+  } catch {
+    return [];
+  }
+}
+export function saveUserLooks(list) {
+  localStorage.setItem(USER_KEY, JSON.stringify(list.slice(0, 40)));
 }

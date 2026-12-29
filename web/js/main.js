@@ -1,6 +1,6 @@
 // Phosphor: wires the renderer, signal sources, Spotify and the UI together.
 
-import { settings, set, onChange, MODES, TINTS } from './settings.js';
+import { settings, set, onChange, MODES, TINTS, DEFAULTS, applyLook, decodeLook } from './settings.js';
 import { Renderer } from './renderer.js';
 import { SignalBuffer, AudioInput } from './audio.js';
 import { Demo } from './demo.js';
@@ -288,7 +288,7 @@ function setMode(mode, how = 'user') {
 let autoState = { uri: null, t0: 0, sum: 0, w: 0, decided: true };
 
 function autoOnTrack(t) {
-  autoState = { uri: t?.uri || null, t0: performance.now(), sum: 0, w: 0, decided: !t || !settings.autoMode };
+  autoState = { uri: t?.uri || null, t0: performance.now(), sum: 0, w: 0, decided: !t || !settings.autoPick };
   if (autoState.decided) return;
   const remembered = prefs.track[t.uri] || prefs.artist[firstArtist(t)];
   if (remembered) {
@@ -299,7 +299,7 @@ function autoOnTrack(t) {
 }
 
 function autoTick(dt) {
-  if (autoState.decided || !settings.autoMode || !audio.active || player.state.paused) return;
+  if (autoState.decided || !settings.autoPick || !audio.active || player.state.paused) return;
   if (settings.mode === 'cover') return void (autoState.decided = true);
   const since = performance.now() - autoState.t0;
   if (since < 1500 || !engine.levels.live) return; // skip the crossfade from the last song
@@ -582,6 +582,9 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'a' || k === 'A') openSource();
   else if (k === 's' || k === 'S') shotPending = true;
   else if (k === 'c' || k === 'C') set('coverStyle', settings.coverStyle === 'spiral' ? 'lines' : 'spiral');
+  else if (k === 'r') setRun(run === 'stop' ? 'run' : 'stop');
+  else if (k === 'R') setRun('single');
+  else if (k === '0') resetView();
   else if (k === '/') {
     e.preventDefault();
     togglePanel('library', true);
@@ -644,6 +647,131 @@ async function startSpotify() {
     player.initSDK().catch((e) => toast(e.message, { kind: 'error', timeout: 9000 }));
   }
   if (window.innerWidth >= 900) togglePanel('library', true);
+}
+
+// ---------------------------------------------------------------------------
+// Run / Stop / Single
+
+let run = 'run'; // run | stop | single (one fresh frame, then stop)
+function setRun(state) {
+  run = state;
+  const b = $('#btn-run');
+  b.dataset.state = state === 'stop' ? 'stop' : 'run';
+  b.querySelector('span').textContent = state === 'stop' ? 'Stop' : 'Run';
+  b.setAttribute('aria-pressed', String(state === 'stop'));
+}
+$('#btn-run').addEventListener('click', () => setRun(run === 'stop' ? 'run' : 'stop'));
+$('#btn-single').addEventListener('click', () => setRun('single'));
+
+// ---------------------------------------------------------------------------
+// Signal conditioning
+
+const applyFilters = () => buf.setFilters({ ac: settings.coupling === 'ac', lowpass: settings.lowpass });
+onChange((key) => {
+  if (key === 'coupling' || key === 'lowpass') applyFilters();
+  if (key === 'readout') body.classList.toggle('no-readout', !settings.readout);
+});
+
+// ---------------------------------------------------------------------------
+// Mouse on the screen: scroll = zoom (Sweep: time/div), drag = move, Shift-drag = rotate, double-click = reset
+
+let flashTimer = 0;
+function showValue(text) {
+  const el = $('#vflash');
+  el.textContent = text;
+  el.classList.add('on');
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => el.classList.remove('on'), 900);
+}
+const timeLabel = (ms) => (ms < 1 ? `${Math.round(ms * 1000)} µs` : `${ms.toFixed(ms < 10 ? 2 : 1)} ms`);
+
+function resetView() {
+  for (const k of ['zoom', 'ch1Pos', 'ch2Pos', 'rotation', 'hPos']) set(k, DEFAULTS[k]);
+  showValue('View reset');
+}
+
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const up = e.deltaY < 0;
+  if (settings.mode === 'sweep' && !e.altKey) {
+    set('timeDiv', clamp(settings.timeDiv * (up ? 1 / 1.12 : 1.12), 0.05, 20));
+    showValue(`${timeLabel(settings.timeDiv)} / div`);
+  } else {
+    set('zoom', clamp(settings.zoom * (up ? 1.08 : 1 / 1.08), 0.25, 4));
+    showValue(`Zoom ×${settings.zoom.toFixed(2)}`);
+  }
+}, { passive: false });
+
+let pan = null;
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !renderer) return;
+  canvas.setPointerCapture(e.pointerId);
+  pan = { x: e.clientX, y: e.clientY, s: { ...settings } };
+  body.classList.add('panning');
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!pan) return;
+  const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
+  const d = renderer.dpr, R = renderer.rect;
+  const ux = R.hh / d, uy = R.hh / d; // CSS px per scope unit
+  if (e.shiftKey && (settings.mode === 'xy' || settings.mode === 'phase')) {
+    let r = pan.s.rotation + dx * 0.5;
+    r = ((((r + 180) % 360) + 360) % 360) - 180;
+    set('rotation', Math.round(r));
+    showValue(`Rotation ${Math.round(r)}°`);
+  } else if (settings.mode === 'sweep') {
+    set('hPos', clamp(pan.s.hPos + dx / (R.hw / d), -1, 1));
+    set('ch1Pos', clamp(pan.s.ch1Pos - dy / uy, -1, 1));
+    showValue(`H ${Math.round(settings.hPos * 50)}%  ·  CH1 ${(settings.ch1Pos * 4).toFixed(2)} div`);
+  } else {
+    set('ch1Pos', clamp(pan.s.ch1Pos + dx / ux, -1, 1));
+    set('ch2Pos', clamp(pan.s.ch2Pos - dy / uy, -1, 1));
+    showValue(`X ${(settings.ch1Pos * 4).toFixed(2)}  ·  Y ${(settings.ch2Pos * 4).toFixed(2)} div`);
+  }
+});
+const endPan = () => {
+  pan = null;
+  body.classList.remove('panning');
+};
+canvas.addEventListener('pointerup', endPan);
+canvas.addEventListener('pointercancel', endPan);
+canvas.addEventListener('dblclick', resetView);
+
+// ---------------------------------------------------------------------------
+// On-screen readouts, like a scope's: per-division scales, timebase, trigger, frequency
+
+const perDiv = (v) => (v >= 1 ? `${v.toFixed(2)}` : v >= 0.01 ? `${Math.round(v * 1000)}m` : `${(v * 1000).toFixed(1)}m`);
+let readAt = 0;
+function readout(now) {
+  if (!settings.readout || now - readAt < 120 || !renderer) return;
+  readAt = now;
+  const R = renderer.rect, d = renderer.dpr, el = $('#readout');
+  el.style.left = `${(R.cx - R.hw) / d}px`;
+  el.style.width = `${(2 * R.hw) / d}px`;
+  el.style.top = `${(renderer.h - (R.cy - R.hh)) / d - 22}px`;
+  const s = settings, g = engine.gain, z = s.zoom, mode = s.mode, M = engine.measure;
+  const amp = mode === 'sweep' ? (s.dual ? 0.42 : 0.92) : mode === 'polar' ? 0.36 : 1;
+  const ch = (n) => {
+    const v = 0.25 / (g * s[`ch${n}Gain`] * z * amp); // full-scale units per division
+    return `<b class="c${n}">CH${n}</b> ${perDiv(v)}/div${s[`ch${n}Inv`] ? ' ↕' : ''}`;
+  };
+  let mid;
+  if (mode === 'sweep') mid = `${timeLabel(s.mag10 ? s.timeDiv / 10 : s.timeDiv)}/div${s.mag10 ? ' ×10' : ''}${s.hPos ? ` · H ${Math.round(s.hPos * 50)}%` : ''}`;
+  else if (mode === 'phase') mid = `PHASE τ ${((s.tau / buf.sampleRate) * 1000).toFixed(2)} ms`;
+  else if (mode === 'polar') mid = `POLAR ${(s.timeDiv * 10).toFixed(0)} ms`;
+  else if (mode === 'cover') mid = 'COVER';
+  else mid = `XY${s.rotate ? ' M/S' : ''}${s.swapXY ? ' Y↔X' : ''}`;
+  if (s.rotation && (mode === 'xy' || mode === 'phase')) mid += ` · ${s.rotation}°`;
+  if (z !== 1) mid += ` · ×${z.toFixed(2)}`;
+  let right = M.freq ? `f ≈ ${M.freq >= 1000 ? `${(M.freq / 1000).toFixed(2)} kHz` : `${Math.round(M.freq)} Hz`}` : 'f —';
+  if (mode === 'sweep') {
+    const src = { mid: 'MID', l: 'CH1', r: 'CH2' }[s.trigSource];
+    const state = { trig: "TRIG'D", auto: 'AUTO', wait: 'WAIT' }[M.trig];
+    right = `T ${s.trigSlope === 'fall' ? '↘' : '↗'} ${src} ${(s.trigLevel * 4).toFixed(2)} <i class="t-${M.trig}">${state}</i> · ${right}`;
+  }
+  const filt = [s.coupling === 'ac' ? 'AC' : '', s.lowpass ? `LP ${s.lowpass >= 1000 ? `${(s.lowpass / 1000).toFixed(1)}k` : s.lowpass}` : ''].filter(Boolean).join(' ');
+  const html = `<span>${ch(1)}  ${ch(2)}${filt ? `  <em>${filt}</em>` : ''}</span><span>${mid}</span><span>${right}  <i class="run-${run === 'stop' ? 'stop' : 'run'}">${run === 'stop' ? 'STOP' : 'RUN'}</i></span>`;
+  if (el.innerHTML !== html) el.innerHTML = html; // every value here is a number or a fixed label
 }
 
 // ---------------------------------------------------------------------------
@@ -739,7 +867,11 @@ function loop(now) {
   const t = nowS();
   const results = engine.frame(dt, settings, cover, bands, t, plan.map((p, i) => ({ mode: p.mode, divs: rects[i].div[0] })));
   const sigma = settings.beam * renderer.dpr;
-  const decay = Math.pow(lerp(0.45, 0.965, settings.persistence), dt * 60);
+  // Stopped: the screen holds its last picture. Single: one fresh frame, then stop.
+  const frozen = run === 'stop';
+  const decay = frozen ? 1 : run === 'single' ? 0 : Math.pow(lerp(0.45, 0.965, settings.persistence), dt * 60);
+  if (frozen) for (const r of results) r.count = 0;
+  if (run === 'single') setRun('stop');
   const traces = results.map((res, i) => {
     const scale = renderer.unitPx(res.square, i);
     // Auto-exposure per screen: keep the average trace brightness steady whatever the signal's speed.
@@ -747,7 +879,7 @@ function loop(now) {
     segSmooth[i] = lerp(segSmooth[i] ?? segPx, segPx, 1 - Math.exp(-dt * 6));
     const side = plan[i].side ? 0.85 : 1;
     const intensity = (side * settings.intensity * 0.55 * segSmooth[i] * (1 - decay)) / (2.5 * sigma);
-    return { points: res.points, count: res.count, scale, intensity, screen: i };
+    return { points: res.points, count: res.count, scale, intensity, screen: i, lref: segSmooth[i] };
   });
 
   renderer.render({
@@ -758,10 +890,15 @@ function loop(now) {
     bloom: settings.bloom,
     tint: currentTint(),
     graticule: settings.graticule,
+    gratStyle: settings.gratStyle,
     curve: settings.curve,
+    velocity: settings.velocity,
+    afterglow: settings.afterglow,
+    flashDecay: frozen ? 1 : Math.pow(0.42, dt * 60),
     time: t,
     flash: settings.mode === 'cover' ? bands.beat * settings.pulse : 0,
   });
+  readout(now);
 
   if (shotPending) {
     shotPending = false;
@@ -781,7 +918,18 @@ function loop(now) {
 
 async function boot() {
   hydrateIcons();
-  knobs = buildKnobs($('#knobs-body'), { getAlbumTint: () => albumTint, sampleRate: () => buf.sampleRate });
+  knobs = buildKnobs($('#knobs-body'), { getAlbumTint: () => albumTint, sampleRate: () => buf.sampleRate, onResetView: resetView });
+  applyFilters();
+  body.classList.toggle('no-readout', !settings.readout);
+  // A shared look: #look=... applies it once, then the address is cleaned up.
+  if (location.hash.startsWith('#look=')) {
+    const look = decodeLook(location.hash.slice(6));
+    history.replaceState(null, '', location.pathname + location.search);
+    if (look) {
+      applyLook(look);
+      toast('Applied a shared look. Controls → Looks to save it.', { timeout: 5000 });
+    }
+  }
   applyTint();
   updateModeUI();
   updateSourceUI();
