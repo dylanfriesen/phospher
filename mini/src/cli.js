@@ -2,6 +2,22 @@ import * as api from './api.js';
 import { hasToken, login, NOT_LOGGED_IN } from './auth.js';
 import { clean, clock } from './text.js';
 import { runTui } from './tui.js';
+import { traceUrl } from './art.js';
+
+/** Beam path -> SVG: strokes only (the jumps between them are left out), a soft wide glow under a bright core. */
+function coverSvg(p) {
+  const d = [];
+  for (let i = 0; i < p.length; i += 2) {
+    const x = p[i].toFixed(3), y = (-p[i + 1]).toFixed(3);
+    const jump = i === 0 || Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]) > 0.25;
+    d.push(`${jump ? 'M' : 'L'}${x} ${y}`);
+  }
+  const path = d.join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1.25 -1.25 2.5 2.5" width="256" height="256">` +
+    `<path d="${path}" fill="none" stroke="#2fa866" stroke-opacity="0.35" stroke-width="0.07" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `<path d="${path}" fill="none" stroke="#9dffc6" stroke-width="0.022" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `</svg>\n`;
+}
 
 const HELP = `phosphor-mini: terminal miniplayer for Spotify
 
@@ -96,6 +112,14 @@ export async function main(args) {
       return 0;
     }
     if (command === undefined || command.startsWith('--')) return await runTui(parseTuiArgs(args));
+    if (command === 'svg') {
+      // The traced cover as an SVG, for the herdr-app widget: `phosphor-mini svg <art url>`.
+      if (rest.length !== 1 || !/^https:\/\//.test(rest[0])) throw new UsageError('usage: phosphor-mini svg <https art url>');
+      const path = await traceUrl(rest[0]);
+      if (!path) throw new Error('that image has no traceable edges');
+      process.stdout.write(coverSvg(path));
+      return 0;
+    }
     if (command !== 'login' && !Object.hasOwn(COMMANDS, command)) {
       throw new UsageError(`unknown command: ${command}`);
     }
