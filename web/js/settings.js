@@ -12,7 +12,7 @@ export const DEFAULTS = Object.freeze({
   graticule: 0.7,
   curve: true,
   smooth: 4,
-  ultrawide: true,
+  ultraLayout: 'wide', // on a 21:9+ window: 'wide' grid, 'three' screens, or 'off'
   tint: 'p31',
   // input
   autoGain: true,
@@ -61,6 +61,7 @@ function load() {
     if (!MODES.some((m) => m.id === out.mode)) delete out.mode;
     if (out.tint && !TINTS[out.tint]) delete out.tint;
     if (out.coverStyle && !['lines', 'spiral'].includes(out.coverStyle)) delete out.coverStyle;
+    if (out.ultraLayout && !['wide', 'three', 'off'].includes(out.ultraLayout)) delete out.ultraLayout;
     if (out.smooth && ![1, 2, 4, 8].includes(out.smooth)) delete out.smooth;
     return out;
   } catch {

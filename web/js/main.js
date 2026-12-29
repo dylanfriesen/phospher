@@ -654,17 +654,23 @@ let shotPending = false;
 let last = performance.now();
 const segSmooth = [];
 
-// Ultrawide (a 21:9 or wider window), Sweep widens to fill it and every other
-// mode gets two live side screens (XY, or Phase when XY is in the middle; and Sweep).
+// Ultrawide (a 21:9 or wider window): by default one scope with the graticule widened to fill
+// the screen (square figures stay square in the middle, Sweep uses the full width). "Three
+// screens" instead adds live side screens: XY (Phase when XY is in the middle) and Sweep.
 let lastPlanKey = '';
 function screenPlan() {
   const w = innerWidth - insets.left - insets.right;
   const h = innerHeight - insets.top - insets.bottom;
   // The window's own shape decides (21:9 is 2.33, 16:9 is 1.78); the free area must still be wide
   // once the bars and panels are taken out.
-  const ultra = settings.ultrawide && innerWidth / innerHeight >= 2.1 && h > 0 && w / h >= 2.2;
+  const ultra = settings.ultraLayout !== 'off' && innerWidth / innerHeight >= 2.1 && h > 0 && w / h >= 2.2;
   const m = settings.mode;
-  const plan = !ultra ? [{ mode: m }] : m === 'sweep' ? [{ mode: m, wide: true }] : [{ mode: m === 'xy' ? 'phase' : 'xy', side: true }, { mode: m }, { mode: 'sweep', side: true }];
+  const three = ultra && settings.ultraLayout === 'three' && m !== 'sweep';
+  const plan = !ultra
+    ? [{ mode: m }]
+    : three
+      ? [{ mode: m === 'xy' ? 'phase' : 'xy', side: true }, { mode: m }, { mode: 'sweep', side: true }]
+      : [{ mode: m, wide: true }];
   const key = plan.map((p) => p.mode + (p.wide ? '+' : '')).join(',');
   if (key !== lastPlanKey) {
     lastPlanKey = key;
