@@ -437,33 +437,80 @@ test('show: pins beat Auto show, and your own setup comes back', async () => {
 
 test('hits: drums fire, held notes that shimmer do not', async () => {
   const { AudioInput } = await import('../web/js/audio.js');
-  const realNow = performance.now, N = 2048, SR = 48000;
-  let now = 0;
+  const { fft } = await import('../web/js/spectrum.js');
+  const realNow = performance.now, N = 2048, SR = 48000, SECS = 12;
+  let now = 0, seed = 5;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   performance.now = () => now * 1000;
   try {
-    // The analyser's bytes for a few pitches, each with an amplitude that follows `level(k, t)`.
-    const run = (level) => {
-      const a = new AudioInput(new SignalBuffer());
+    // A stand-in for the browser's analyser: Blackman window, smoothing, decibels as bytes.
+    const count = (x) => {
+      const a = new AudioInput(new SignalBuffer()), re = new Float32Array(4096), im = new Float32Array(4096), sm = new Float32Array(N / 2);
       a.ctx = { sampleRate: SR };
       a.freq = new Uint8Array(N / 2);
       a.nodes = { an: { fftSize: N, getByteFrequencyData(f) {
-        f.fill(20);
-        for (let k = 2; k < 40; k++) f[k] = Math.max(20, Math.min(255, (255 / 70) * (20 * Math.log10(level(k, now) + 1e-9) + 100)));
+        const from = Math.floor(now * SR) - N;
+        re.fill(0);
+        im.fill(0);
+        for (let i = 0; i < N; i++) re[i] = (x[from + i] || 0) * (0.42 - 0.5 * Math.cos((2 * Math.PI * i) / N) + 0.08 * Math.cos((4 * Math.PI * i) / N));
+        fft(re, im);
+        for (let k = 0; k < N / 2; k++) {
+          sm[k] = 0.25 * sm[k] + (0.75 * Math.hypot(re[k * 2], im[k * 2])) / N;
+          f[k] = Math.max(0, Math.min(255, (255 / 70) * (20 * Math.log10(sm[k] + 1e-20) + 100)));
+        }
       } } };
       let hits = 0;
-      for (let i = 0; i < 60 * 12; i++) {
+      for (let i = 0; i < 60 * SECS; i++) {
         now = i / 60;
         if (a.update(1 / 60, 0.5).hit > 0 && now > 2) hits++;
       }
       return hits;
     };
-    const kick = (gap) => (k, t) => (k < 9 ? 0.2 : 0.004) * Math.exp(-(t % gap) * 14) + 0.0005;
-    assert.ok(Math.abs(run(kick(0.5)) - 20) <= 1);
-    assert.ok(Math.abs(run(kick(0.2)) - 50) <= 2, 'fast drums');
-    // Piano strings beating: every partial fades in and out at its own slow pace.
-    const held = (k, t) => (0.05 / k) * (0.12 + Math.abs(Math.sin(t * (0.6 + 0.37 * (k % 7)) + k * 1.7)));
-    assert.ok(run(held) <= 1, `a held chord fired ${run(held)} hits`);
+    const make = (f) => Float32Array.from({ length: SR * SECS }, (_, i) => f(i / SR));
+    const kick = (gap) => make((t) => 0.6 * Math.sin(6.2832 * (50 * (t % gap) + (1 - Math.exp(-(t % gap) * 40)) * 2.5)) * Math.exp(-(t % gap) * 14));
+    assert.ok(Math.abs(count(kick(0.5)) - 20) <= 1);
+    assert.ok(Math.abs(count(kick(0.2)) - 50) <= 2, 'fast drums');
+    // Slow piano chords, held: each note is three strings slightly out of tune, so its partials beat.
+    const parts = [];
+    for (const [at, root] of [[0, 65.4], [2.4, 55], [4.8, 87.3], [7.2, 98]])
+      for (const [hz, v] of [[root, 0.2], [root * 3, 0.1], [root * 5, 0.09]])
+        for (let p = 1; p < 9; p++) for (const d of [-0.9, 0.35, 1.1]) parts.push([hz * p * Math.sqrt(1 + 0.0004 * p * p) + d * (0.35 + 0.12 * p), (v * 0.33) / p ** 1.25, rnd() * 6, 0.45 + (0.28 * p * hz) / 260, at]);
+    const held = count(make((t) => parts.reduce((sum, [f, a, ph, dec, at]) => (t < at ? sum : sum + a * Math.min(1, (t - at) / 0.004) * Math.exp((at - t) * dec) * Math.sin(6.2832 * f * (t - at) + ph)), 0)));
+    assert.ok(held >= 3 && held <= 5, `3 new chords fired ${held} hits`);
   } finally {
     performance.now = realNow;
   }
+});
+
+test('clips: start on a key frame after any gap, with sound only when it is unbroken', async () => {
+  const { cutClip } = await import('../web/js/clip.js');
+  const frame = (t, key) => ({ t, key, data: new Uint8Array(10) });
+  const video = [], audio = [];
+  for (let i = 0; i < 60 * 20; i++) if (i < 300 || i > 420) video.push(frame((i * 1e6) / 60, i % 60 === 0));
+  for (let i = 0; i < 940; i++) audio.push({ t: (i * 1024e6) / 48000, key: true, data: new Uint8Array(5) });
+  const read = async (blob) => {
+    const b = Buffer.from(await blob.arrayBuffer()), out = { tracks: 0, bytes: b.length };
+    const walk = (from, to) => {
+      for (let p = from; p < to; ) {
+        const n = b.readUInt32BE(p), type = b.toString('latin1', p + 4, p + 8);
+        assert.ok(n >= 8 && p + n <= to, `${type} box fits`);
+        if (type === 'trak') out.tracks++;
+        if (type === 'stsz') (out.sizes ??= []).push(b.readUInt32BE(p + 16));
+        if (type === 'stco') (out.offsets ??= []).push(b.readUInt32BE(p + 16));
+        if (type === 'mdat') out.mdat = p + 8;
+        if (['moov', 'trak', 'mdia', 'minf', 'stbl'].includes(type)) walk(p + 8, p + n);
+        p += n;
+      }
+    };
+    walk(0, b.length);
+    return out;
+  };
+  const opts = { width: 1920, height: 1080, avcC: new Uint8Array([1, 2]), audioCodec: 'aac', audioConfig: new Uint8Array([17, 144]), rate: 48000 };
+  const a = await read(cutClip({ video, audio, ...opts }));
+  assert.equal(a.tracks, 2);
+  assert.equal(a.sizes[0], 720, 'from the first key frame after the gap');
+  assert.deepEqual(a.offsets, [a.mdat, a.mdat + 7200]);
+  const b = await read(cutClip({ video, audio: audio.filter((_, i) => i < 600 || i > 620), ...opts }));
+  assert.equal(b.tracks, 1);
+  assert.equal(cutClip({ video: [], audio, ...opts }), null);
 });

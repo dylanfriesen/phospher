@@ -9,6 +9,7 @@ import { Cover } from './cover.js';
 import { loadArt, tracePath, spiralPath, textPath, lyricPath } from './trace.js';
 import { Lyrics } from './lyrics.js';
 import { Show } from './show.js';
+import { ClipRecorder, clipsSupported } from './clip.js';
 import * as auth from './auth.js';
 import { api, explain } from './api.js';
 import { Player } from './player.js';
@@ -643,6 +644,7 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'a' || k === 'A') openSource();
   else if (k === 's' || k === 'S') shotPending = true;
   else if (k === 'c' || k === 'C') set('coverStyle', settings.coverStyle === 'spiral' ? 'lines' : 'spiral');
+  else if (k === 'v' || k === 'V') saveClip();
   else if (k === 't' || k === 'T') set('autoShow', !settings.autoShow);
   else if (k === 'y' || k === 'Y') cycleLyrics();
   else if (k === 'r') setRun(run === 'stop' ? 'run' : 'stop');
@@ -1002,6 +1004,7 @@ function loop(now) {
     time: t,
     flash: settings.mode === 'cover' ? bands.beat * settings.pulse : 0,
   });
+  tickClip(t);
   readout(now);
 
   if (shotPending) {
@@ -1061,6 +1064,57 @@ onChange((key) => {
   else show.stop();
   showValue(settings.autoShow ? 'Auto show on' : 'Auto show off');
 });
+
+// ---------------------------------------------------------------------------
+// Clips: the last 15 seconds, always ready to save
+
+const clip = new ClipRecorder();
+audio.onsound = (l, r, rate) => clip.sound(l, r, rate, nowS());
+$('#btn-clip').hidden = !clipsSupported();
+$('#btn-clip').addEventListener('click', saveClip);
+
+let clipRetry = 0;
+function tickClip(now) {
+  const want = settings.clips && clipsSupported() && now > 3; // let the page settle first
+  const portrait = innerHeight > innerWidth;
+  if (clip.on && (!want || clip.portrait !== portrait) && clip.venc) clip.stop();
+  if (want && !clip.on && now > clipRetry) {
+    clipRetry = now + 30; // if it cannot start, do not hammer it
+    clip.start(portrait).catch(() => {});
+  }
+  if (!clip.on || !renderer) return;
+  const R = renderer.rect, wide = renderer.rects.length > 1;
+  const at = settings.lyrics !== 'off' && lyrics.lines && !lyEl.hidden ? $('#ly-now').textContent : '';
+  const T = player.state.track;
+  const rgb = currentTint().map((v) => Math.round(255 * Math.min(1, v * 0.75 + 0.25)));
+  clip.frame(canvas, { cx: R.cx, cy: renderer.h - R.cy, hw: wide ? renderer.w / 2.2 : R.hw, hh: R.hh }, now, {
+    color: `rgb(${rgb.join(' ')})`, title: T?.name || '', artist: T?.artists || '', lyric: at === '· · ·' ? '' : at,
+  });
+}
+
+let savingClip = false;
+async function saveClip() {
+  if (!clipsSupported()) return toast('This browser cannot make clips. Chrome and Edge can.');
+  if (!settings.clips) {
+    set('clips', true);
+    return toast('Clips are on now. Give it a few seconds, then press V again.');
+  }
+  if (savingClip) return;
+  savingClip = true;
+  try {
+    const file = await clip.save();
+    if (!file) return void toast('Nothing to save yet. Give it a few seconds.');
+    const name = (player.state.track?.name || 'phosphor').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60) || 'phosphor';
+    const a = h('a', { href: URL.createObjectURL(file), download: `${name} - phosphor.mp4` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    toast(`Clip saved (${(file.size / 1e6).toFixed(1)} MB)${audio.active ? '' : '. No sound: nothing is being captured'}`, { timeout: 3500 });
+  } catch (e) {
+    toast(`Could not save the clip: ${e.message}`, { kind: 'error' });
+  } finally {
+    savingClip = false;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Lyrics: a line under the scope, or words drawn by the beam
@@ -1192,6 +1246,6 @@ async function boot() {
 
 // Test hook for headless verification: /?debug exposes internals.
 if (new URLSearchParams(location.search).has('debug'))
-  window.__phosphor = { settings, set, setMode, autoOnTrack, lyrics, show, lyricPath, get autoState() { return autoState; }, prefs, audio, player, cover, engine, buf, getArtPath, textPath, player, showArt: async (url) => cover.show(await getArtPath(url), nowS()) };
+  window.__phosphor = { settings, set, setMode, autoOnTrack, clip, lyrics, show, lyricPath, get autoState() { return autoState; }, prefs, audio, player, cover, engine, buf, getArtPath, textPath, player, showArt: async (url) => cover.show(await getArtPath(url), nowS()) };
 
 boot();

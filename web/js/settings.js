@@ -65,6 +65,7 @@ export const DEFAULTS = Object.freeze({
   tunRings: 14,
   tunTwist: 0.62, // 0.5 = straight, either side turns that way
   detail: 0.55,
+  clips: true, // keep the last 15 s ready to save
   autoShow: false, // move through the starred templates
   showEvery: 45, // seconds before Auto show looks for a good moment to change
   // lyrics (from lrclib.net, only when on)
@@ -221,7 +222,7 @@ export function decodeLook(str) {
 // ---- templates: a whole scope setup (mode and every control) ----------------------------
 
 /** Settings that describe this screen or how you like to work, not a scope setup: never in a template. */
-const NOT_IN_TEMPLATE = ['autoPick', 'ultraLayout', 'speed', 'delay', 'lyrics', 'lyricShift', 'autoShow', 'showEvery'];
+const NOT_IN_TEMPLATE = ['autoPick', 'ultraLayout', 'speed', 'delay', 'lyrics', 'lyricShift', 'autoShow', 'showEvery', 'clips'];
 export const TEMPLATE_KEYS = Object.keys(DEFAULTS).filter((k) => !NOT_IN_TEMPLATE.includes(k));
 
 export function snapshot() {

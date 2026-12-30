@@ -15,6 +15,7 @@ const ICONS = {
   lyrics: { d: 'M4 6h16M4 10.5h10M4 15h13M4 19.5h7' },
   library: { d: 'M5 4.5v15M9.5 4.5v15M14 5l5.5 14' },
   sliders: { d: 'M4 7h9M17 7h3M15 4.8v4.4M4 17h3M11 17h9M9 14.8v4.4' },
+  clip: { d: 'M4 7h11v10H4zM15 11l5-3v8l-5-3' },
   camera: { d: 'M4 8.5h3.2l1.6-2.5h6.4l1.6 2.5H20V19H4zM12 16.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z' },
   expand: { d: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5' },
   device: { d: 'M4 6h16v10H4zM2.5 19h19M9 16v3M15 16v3' },

@@ -233,7 +233,10 @@ export class AudioInput extends EventTarget {
       channelCountMode: 'explicit',
       channelInterpretation: 'speakers',
     });
-    tap.port.onmessage = (e) => this.buf.write(e.data.l, e.data.r);
+    tap.port.onmessage = (e) => {
+      this.onsound?.(e.data.l, e.data.r, ctx.sampleRate); // unfiltered, for clips
+      this.buf.write(e.data.l, e.data.r);
+    };
     const an = ctx.createAnalyser();
     an.fftSize = 2048;
     an.smoothingTimeConstant = 0.25; // low, so onsets stay sharp

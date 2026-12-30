@@ -68,6 +68,7 @@ export const TIPS = {
   lyricShift: { text: 'Fixes lyrics that are out of step. Turn right if the words come late, left if they come early.' },
   autoShow: { text: 'Moves through your starred templates by itself, changing on drops, big beats and new songs.' },
   showEvery: { text: 'About how long each template stays up. A drop can bring the next one sooner.' },
+  clips: { text: 'Keeps the last 15 seconds ready, so you can save them as a video with V. Nothing leaves this computer.' },
   coverStyle: { text: 'Draws the album art as outlines, or as one long spiral.', modes: ['cover'] },
   detail: { text: 'How much of the album art is drawn. Low keeps the main shapes, high adds the fine parts.', modes: ['cover'] },
   wobble: { text: 'How much the music shakes the album art.', modes: ['cover'] },

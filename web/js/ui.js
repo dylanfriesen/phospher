@@ -235,6 +235,7 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView, show, 
           stack(
             S({ key: 'gratStyle', label: 'Style', options: [['full', 'Grid'], ['cross', 'Cross'], ['frame', 'Frame'], ['off', 'Off']] }),
             btns(L({ key: 'readout', label: 'Readouts' }), L({ key: 'curve', label: 'CRT curve' }))))),
+      section('Clips (V)', row(btns(L({ key: 'clips', label: 'Keep last 15 s' })), tip('Press V to save them as a video.'))),
       section('Ultrawide', S({ key: 'ultraLayout', label: 'On 21:9 and wider', options: [['wide', 'Wide grid'], ['three', 'Three screens'], ['off', 'Off']] })),
     ],
 

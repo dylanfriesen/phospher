@@ -125,3 +125,7 @@ Both live in `show.js` and the Saved tab. **Auto show (T)** moves through the st
 ## 2026-12-30: No more echoes on held notes
 
 Hits came from spectral flux on the analyser's dB bytes, where a shimmer (piano strings beating, vibrato) looks like an onset. A hit now also needs new energy: amplitude above each pitch's own peak over the last 20 analyser frames, or a strong jump after the sound died away (fast drums). Synthetic checks at 60, 120 and 180 Hz: a piano ballad went from about 85 false hits in 30 s to 0 or 1 with every chord caught, vibrato strings from over 100 to 0, and drums in noise from 47 of 56 (20 false) to 56 of 56 (none).
+
+## 2026-12-30: Clips
+
+**V** or the camera button saves the last 15 s as an MP4 (1080p60, H.264 and AAC, under 10 MB, portrait on a portrait screen). `clip.js` encodes all the time with WebCodecs and keeps the last 16 s in memory; `mp4.js` writes the file. The song title, artist and the line of lyrics are drawn in. It can be switched off on the Display tab.
