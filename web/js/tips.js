@@ -64,6 +64,8 @@ export const TIPS = {
   tunSpeed: { text: 'How fast you fly. Bass, hits and drops push you along on top of this.', modes: ['tunnel'] },
   tunRings: { text: 'How many rings are in the tunnel at once.', modes: ['tunnel'] },
   tunTwist: { text: 'Turns the rings as they come. The middle is straight, either side twists that way.', modes: ['tunnel'] },
+  lyrics: { text: 'Shows the words as they are sung, under the scope or drawn by the beam. Songs are looked up on lrclib.net.' },
+  lyricShift: { text: 'Fixes lyrics that are out of step. Turn right if the words come late, left if they come early.' },
   coverStyle: { text: 'Draws the album art as outlines, or as one long spiral.', modes: ['cover'] },
   detail: { text: 'How much of the album art is drawn. Low keeps the main shapes, high adds the fine parts.', modes: ['cover'] },
   wobble: { text: 'How much the music shakes the album art.', modes: ['cover'] },

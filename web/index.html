@@ -52,6 +52,8 @@
 <div class="readout chrome" id="readout" aria-hidden="true"></div>
 <div class="vflash" id="vflash" aria-live="polite"></div>
 
+<div class="lyrics" id="lyrics" hidden><p id="ly-now"></p><p id="ly-next"></p></div>
+
 <div class="hud chrome" aria-hidden="true">
   <div class="hud-row"><b id="hud-mode">XY</b><span id="hud-src">DEMO</span><span id="hud-gain">×1.0</span></div>
   <div class="hud-row right"><span id="hud-l">L —</span><span id="hud-r">R —</span><span id="hud-corr">ρ —</span><span class="corr" title="Stereo correlation"><i id="corr-needle"></i></span></div>
@@ -95,6 +97,7 @@
     </div>
   </div>
   <div class="tp-right">
+    <button class="icon-btn sm" id="btn-lyrics" data-icon="lyrics" title="Lyrics (Y)" aria-label="Lyrics" aria-pressed="false"></button>
     <div class="dev-wrap">
       <button class="pill sm" id="tp-device" data-icon="device" title="Choose a device"><span id="device-label">No device</span></button>
       <div class="popover" id="device-pop" hidden></div>
@@ -164,6 +167,7 @@
       <dt>H</dt><dd>Hide interface</dd>
       <dt>S</dt><dd>Screenshot</dd>
       <dt>C</dt><dd>Cover style: lines / spiral</dd>
+      <dt>Y</dt><dd>Lyrics: off / below / drawn by the beam</dd>
       <dt>R</dt><dd>Run / stop (hold the picture)</dd>
       <dt>Shift R</dt><dd>Single frame</dd>
       <dt>0</dt><dd>Reset position, zoom, rotation</dd>

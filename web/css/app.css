@@ -803,3 +803,26 @@ body.panning #scope { cursor: grabbing; }
   .runbar .single, #btn-shot { display: none; }
   .top-actions .pill { max-width: 150px; }
 }
+
+/* lyrics */
+.lyrics {
+  position: fixed; z-index: 6; left: 20px; right: 20px; bottom: 104px; height: 66px;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 5px;
+  text-align: center; pointer-events: none;
+  transition: left 0.45s var(--ease), right 0.45s var(--ease), bottom 0.45s var(--ease);
+}
+.lyrics p { margin: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#ly-now {
+  font: 600 clamp(18px, 2.1vw, 30px)/1.25 var(--sans); padding: 26px 44px; margin: -26px 0 !important;
+  color: color-mix(in srgb, var(--phos) 72%, white);
+  text-shadow: 0 0 14px color-mix(in srgb, var(--phos) 75%, transparent), 0 0 38px color-mix(in srgb, var(--phos) 40%, transparent);
+}
+#ly-now.rest { color: var(--phos-dim); }
+#ly-next { font: 500 13px/1.3 var(--sans); color: color-mix(in srgb, var(--phos) 40%, #56635c); min-height: 17px; }
+body.immersive .lyrics, body.idle .lyrics { bottom: 26px; }
+#btn-lyrics.none { opacity: 0.45; }
+@media (min-width: 900px) {
+  body.lib-open:not(.immersive) .lyrics { left: 402px; }
+  body.knobs-open:not(.immersive) .lyrics { right: 334px; }
+}
+@media (max-width: 899px) { body:not(.immersive) .lyrics { bottom: 156px; } }

@@ -341,3 +341,43 @@ test('Rotation and Spin turn the picture in every mode that can turn', () => {
     assert.ok(moved(draw(mode, {}), draw(mode, { spin: 1 })), `${mode} ignores Spin`);
   }
 });
+
+test('lyrics: timing tags, offsets, breaks and the line at a moment', async () => {
+  const { parseLrc, lineAt, plainTitle, Lyrics } = await import('../web/js/lyrics.js');
+  const l = parseLrc('[ar:x]\n[00:10.50] one\r\n[00:12.00][00:20.00] two <00:12.5>more\n[00:15.00] ♪\nplain');
+  assert.deepEqual(l.map((x) => [x.t, x.text]), [[10500, 'one'], [12000, 'two more'], [15000, ''], [20000, 'two more']]);
+  assert.deepEqual([0, 10500, 14000, 99999].map((t) => lineAt(l, t)), [-1, 0, 1, 3]);
+  assert.equal(parseLrc('[offset:+500]\n[00:01.00]a')[0].t, 500);
+  assert.equal(plainTitle('Song (feat. X) - 2011 Remaster'), 'Song');
+  assert.equal(plainTitle('Song - Skrillex Remix'), 'Song - Skrillex Remix');
+
+  const store = { d: {}, getItem(k) { return this.d[k] ?? null; }, setItem(k, v) { this.d[k] = v; } };
+  const track = { uri: 'spotify:track:1', name: 'Song - Remastered', artists: 'A, B', album: 'C', duration: 200000 };
+  const calls = [];
+  const fetcher = async (u) => {
+    calls.push(u);
+    if (u.includes('/get?')) return { ok: false, status: 404 };
+    return { ok: true, status: 200, json: async () => [{ duration: 240, syncedLyrics: '[00:01.00]wrong' }, { duration: 201, syncedLyrics: '[00:01.00]right' }] };
+  };
+  const a = new Lyrics({ store, fetcher });
+  await a.load(track);
+  assert.equal(a.at(1500).text, 'right');
+  assert.equal(a.at(60000).text, '');
+  await new Lyrics({ store, fetcher }).load(track);
+  assert.equal(calls.length, 2, 'a remembered song is not looked up again');
+
+  // A slow answer for the last song must not land on the new one.
+  let release;
+  const slow = new Lyrics({ store: { ...store, d: {} }, fetcher: () => new Promise((r) => (release = r)) });
+  const p = slow.load(track);
+  slow.load({ ...track, uri: 'spotify:episode:2' });
+  release({ ok: true, status: 200, json: async () => ({ syncedLyrics: '[00:00.00]late' }) });
+  await p;
+  assert.equal(slow.lines, null);
+  // Told to wait: ask nobody until then.
+  let n = 0;
+  const busy = new Lyrics({ store: { ...store, d: {} }, fetcher: async () => (n++, { ok: false, status: 429, headers: { get: () => '60' } }) });
+  await busy.load(track);
+  await busy.load(track);
+  assert.deepEqual([n, busy.state], [1, 'error']);
+});

@@ -113,3 +113,7 @@ The page had the same fault: Spotify's response didn't list Retry-After as reada
 **The herdr strip is switched off** (2026-12-29, on request): while `~/.config/phosphor-mini/strip-off` exists on kanto, `phosphor-mini json` answers `{}` without contacting Spotify, so the strip shows "Nothing playing". Delete the file to bring it back.
 
 - **Rotation** only worked in XY and Phase. It now turns every picture except Sweep and flat spectrum bars, and **Spin** keeps it turning.
+
+## 2026-12-30: Lyrics
+
+Off by default. **Y** or the button beside the device cycles off, below the scope, and drawn by the beam. `lyrics.js` looks a song up once on lrclib.net (exact match first, then a search limited to recordings within 3 s of the same length) and remembers 80 songs, including ones it did not have. LRCLIB sees title, artist, album, length, IP address and the page's origin. The CSP allows it in `server/Caddyfile`, so the container needs a restart when deploying this.

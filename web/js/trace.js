@@ -395,6 +395,28 @@ export function tracePath(img, { detail = 0.55, points = 4096, target, minHi = 0
 
 const BREAK = 1e6; // same sentinel as the renderer: the beam is blanked across this point
 
+/** One line of lyrics as a beam path along the bottom of the screen; long ones are split over two rows. */
+export function lyricPath(text, points = 3000) {
+  const W = 1000, H = 190, c = canvas(W, H), g = c.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = '#fff';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  let rows = [text];
+  if (text.length > 26 && text.includes(' ')) {
+    const gaps = [...text.matchAll(/ /g)].map((m) => m.index).sort((a, b) => Math.abs(a - text.length / 2) - Math.abs(b - text.length / 2));
+    rows = [text.slice(0, gaps[0]), text.slice(gaps[0] + 1)];
+  }
+  let size = rows.length > 1 ? 78 : 96;
+  const fit = () => ((g.font = `600 ${size}px ${FONT}`), Math.max(...rows.map((r) => g.measureText(r).width)));
+  while (fit() > W * 0.97 && size > 22) size -= 3;
+  rows.forEach((r, i) => g.fillText(r, W / 2, H / 2 + (i - (rows.length - 1) / 2) * size * 1.12));
+  const p = tracePath(g.getImageData(0, 0, W, H), { target: 60000, minHi: 0.25, blur: 0, minLen: 3, points, scale: 1 });
+  if (p) for (let i = 0; i < p.length; i += 2) if (p[i] < BREAK / 10) p[i + 1] -= 0.8;
+  return p;
+}
+
 /**
  * Spiral scan: an Archimedean spiral from the centre out to the corners. A scope has no
  * brightness input, so brightness comes from dwell time: points are spaced along the spiral

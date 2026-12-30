@@ -310,6 +310,9 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
       };
       return [
         section(`${mode.label} mode`, tip(mode.hint), ...per[settings.mode]()),
+        section('Lyrics (Y)',
+          row(K({ key: 'lyricShift', label: 'Timing', min: -5, max: 5, bipolar: true, step: 0.1, fmt: (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} s` }),
+            stack(S({ key: 'lyrics', label: 'Show words', options: [['off', 'Off'], ['line', 'Below'], ['beam', 'Beam']] })))),
         section('Choosing modes',
           btns(L({ key: 'autoPick', label: 'Auto mode' })),
           tip('Off: the mode you pick stays put. On: each new song switches to XY (wide stereo) or Phase (mostly mono), unless you picked a mode for that song or artist before.')),

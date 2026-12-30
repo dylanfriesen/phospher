@@ -6,7 +6,8 @@ import { SignalBuffer, AudioInput, BandDelay } from './audio.js';
 import { Demo } from './demo.js';
 import { ScopeEngine, canTurn } from './scope.js';
 import { Cover } from './cover.js';
-import { loadArt, tracePath, spiralPath, textPath } from './trace.js';
+import { loadArt, tracePath, spiralPath, textPath, lyricPath } from './trace.js';
+import { Lyrics } from './lyrics.js';
 import * as auth from './auth.js';
 import { api, explain } from './api.js';
 import { Player } from './player.js';
@@ -405,6 +406,7 @@ player.addEventListener('track', () => {
   renderTrack();
   const t = player.state.track;
   autoOnTrack(t);
+  loadLyrics();
   if (settings.mode === 'cover') showCover({ titleCard: !!t });
   else if (t) getArtPath(t.art); // warm the cache
   const art = t?.art;
@@ -638,6 +640,7 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'a' || k === 'A') openSource();
   else if (k === 's' || k === 'S') shotPending = true;
   else if (k === 'c' || k === 'C') set('coverStyle', settings.coverStyle === 'spiral' ? 'lines' : 'spiral');
+  else if (k === 'y' || k === 'Y') cycleLyrics();
   else if (k === 'r') setRun(run === 'stop' ? 'run' : 'stop');
   else if (k === 'R') setRun('single');
   else if (k === '0') resetView();
@@ -875,7 +878,7 @@ function targetInsets() {
   const wide = window.innerWidth >= 900;
   const imm = body.classList.contains('immersive');
   const top = imm ? 0 : $('.topbar').offsetHeight;
-  const bottom = imm ? 0 : $('.transport').offsetHeight + 8;
+  const bottom = (imm ? 0 : $('.transport').offsetHeight + 8) + (lyEl.hidden ? 0 : 70);
   const lib = $('#library'),
     kn = $('#knobs');
   return {
@@ -906,6 +909,17 @@ function hud(now) {
 }
 
 const bandDelay = new BandDelay();
+
+/** Mean distance between neighbouring points of a path, skipping where the beam is off. */
+function meanStep(p) {
+  let sum = 0, n = 0;
+  for (let i = 2; i < p.length; i += 2) {
+    if (p[i] > 1e5 || p[i - 2] > 1e5) continue;
+    sum += Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]);
+    n++;
+  }
+  return n ? sum / n : 0;
+}
 
 function loop(now) {
   requestAnimationFrame(loop);
@@ -957,6 +971,16 @@ function loop(now) {
     }
   }
 
+  const words = tickLyrics(t);
+  if (words && !frozen) {
+    const i = Math.max(0, plan.findIndex((p) => !p.side)), n = words.path.length / 2;
+    const scale = renderer.unitPx(true, i);
+    words.seg ??= meanStep(words.path);
+    const px = Math.max(0.04, words.seg * scale[1]);
+    const amt = clamp((t - words.t0) / 0.12, 0, 1);
+    traces.push({ points: words.path, count: n, scale, intensity: (amt * settings.intensity * 0.6 * px * (1 - decay)) / (2.5 * sigma), sigma: sigma * 0.8, screen: i, lref: px });
+  }
+
   renderer.render({
     traces,
     sigma,
@@ -986,6 +1010,78 @@ function loop(now) {
     }, 'image/png');
   }
   hud(now);
+}
+
+// ---------------------------------------------------------------------------
+// Lyrics: a line under the scope, or words drawn by the beam
+
+const lyrics = new Lyrics();
+const lyEl = $('#lyrics'), lyBtn = $('#btn-lyrics');
+const beamLines = new Map(); // text -> path
+let lyShown = '';
+let lyBeam = null; // { path, t0 }
+
+async function loadLyrics() {
+  if (settings.lyrics === 'off') return;
+  await lyrics.load(player.state.track);
+  const none = !!player.state.track && lyrics.state === 'none';
+  lyBtn.classList.toggle('none', none);
+  lyBtn.title = none ? 'No synced lyrics for this song (Y)' : 'Lyrics (Y)';
+}
+
+function cycleLyrics() {
+  const order = ['off', 'line', 'beam'];
+  set('lyrics', order[(order.indexOf(settings.lyrics) + 1) % 3]);
+}
+
+onChange((key) => {
+  if (key !== 'lyrics') return;
+  lyBtn.setAttribute('aria-pressed', String(settings.lyrics !== 'off'));
+  const label = { off: 'Lyrics off', line: 'Lyrics below', beam: 'Lyrics by beam' }[settings.lyrics];
+  showValue(label);
+  loadLyrics().then(() => {
+    if (settings.lyrics === 'off') return;
+    if (lyrics.state === 'none') showValue(`${label} · none for this song`);
+    if (lyrics.state === 'error') showValue('Could not reach the lyrics site');
+  });
+});
+lyBtn.addEventListener('click', cycleLyrics);
+lyBtn.setAttribute('aria-pressed', String(settings.lyrics !== 'off'));
+
+function beamLine(text) {
+  if (!beamLines.has(text)) remember(beamLines, text, lyricPath(text), 12);
+  return beamLines.get(text);
+}
+
+/** Called every frame. Returns the path the beam should add, if any. */
+function tickLyrics(now) {
+  const on = settings.lyrics !== 'off' && !!lyrics.lines && lyrics.uri === player.state.track?.uri;
+  const line = on && settings.lyrics === 'line';
+  if (lyEl.hidden === line) {
+    lyEl.hidden = !line;
+    body.classList.toggle('has-lyrics', line);
+  }
+  if (!on) return (lyShown = ''), (lyBeam = null);
+  const at = lyrics.at(player.position - settings.delay + settings.lyricShift * 1000);
+  const key = `${settings.lyrics}|${lyrics.uri}|${at.i}|${at.text}`;
+  if (key !== lyShown) {
+    lyShown = key;
+    if (line) {
+      const a = $('#ly-now');
+      a.textContent = at.text || '· · ·';
+      a.classList.toggle('rest', !at.text);
+      $('#ly-next').textContent = at.next;
+      a.getAnimations().forEach((x) => x.cancel());
+      a.animate([{ opacity: 0.25, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'ease-out' });
+      lyBeam = null;
+    } else {
+      const path = at.text ? beamLine(at.text) : null;
+      lyBeam = path && { path, t0: now };
+      // Trace the next line while there is time, so it appears on the beat without a hitch.
+      if (at.next) (window.requestIdleCallback || setTimeout)(() => beamLine(at.next));
+    }
+  }
+  return lyBeam;
 }
 
 // ---------------------------------------------------------------------------
@@ -1045,6 +1141,6 @@ async function boot() {
 
 // Test hook for headless verification: /?debug exposes internals.
 if (new URLSearchParams(location.search).has('debug'))
-  window.__phosphor = { settings, set, setMode, autoOnTrack, get autoState() { return autoState; }, prefs, audio, player, cover, engine, buf, getArtPath, textPath, player, showArt: async (url) => cover.show(await getArtPath(url), nowS()) };
+  window.__phosphor = { settings, set, setMode, autoOnTrack, lyrics, lyricPath, get autoState() { return autoState; }, prefs, audio, player, cover, engine, buf, getArtPath, textPath, player, showArt: async (url) => cover.show(await getArtPath(url), nowS()) };
 
 boot();
