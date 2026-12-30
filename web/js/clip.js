@@ -5,6 +5,7 @@ import { writeMp4 } from './mp4.js';
 const FPS = 60;
 const KEY_EVERY = 1; // seconds: a clip can only start on a key frame
 export const CLIP_SECONDS = 15;
+const MAX_SOUNDS = 1000; // about 20 s: AAC makes 47 packets a second, Opus 50
 
 export const clipsSupported = () => typeof VideoEncoder === 'function' && typeof OffscreenCanvas === 'function';
 
@@ -147,6 +148,8 @@ export class ClipRecorder {
         if (this.run !== run || this.aenc !== enc) return;
         if (meta?.decoderConfig) this.aconf = bytes(meta.decoderConfig.description);
         this.audio.push(copy(c));
+        // Sound keeps coming while the tab is hidden and no picture is drawn, so it needs its own limit.
+        if (this.audio.length > MAX_SOUNDS) this.audio.splice(0, this.audio.length - MAX_SOUNDS);
       },
       error: (e) => console.warn('Clip sound stopped:', e),
     }));

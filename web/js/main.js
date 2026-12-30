@@ -1,6 +1,6 @@
 // Phosphor: wires the renderer, signal sources, Spotify and the UI together.
 
-import { settings, set, onChange, MODES, TINTS, DEFAULTS, applyLook, decodeLook, applyTemplate, decodeSetup, templates, snapshot } from './settings.js';
+import { settings, set, onChange, MODES, TINTS, DEFAULTS, applyLook, decodeLook, applyTemplate, decodeSetup, templates, snapshot, TEMPLATE_KEYS } from './settings.js';
 import { Renderer } from './renderer.js';
 import { SignalBuffer, AudioInput, BandDelay } from './audio.js';
 import { Demo } from './demo.js';
@@ -1038,10 +1038,16 @@ function loop(now) {
 // ---------------------------------------------------------------------------
 // Templates that go with the music
 
+let byShow = false;
+// You turned a dial or picked a template: Auto show leaves it up for a full turn.
+onChange((key) => !byShow && settings.autoShow && TEMPLATE_KEYS.includes(key) && show.touch(nowS()));
+
 const show = new Show({
   snapshot,
   apply: (t, why) => {
+    byShow = true;
     applyTemplate(t.values);
+    byShow = false;
     autoState.decided = true; // this choice wins over Auto mode's
     if (t.name) showValue(t.name);
     else if (why === 'back') showValue('Your setup');

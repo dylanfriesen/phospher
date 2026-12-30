@@ -61,7 +61,7 @@ export class Account extends EventTarget {
     const d = await r.json().catch(() => ({}));
     if (r.ok) return d;
     const e = Object.assign(new Error(d.error || `The server answered ${r.status}.`), { status: r.status, current: d.current });
-    if (r.status === 401 && this.me) {
+    if (r.status === 401 && this.me && headers.Authorization === `Bearer ${this.me.token}`) {
       this.me = null; // signed out elsewhere, or the account is gone
       this.keep();
     }
@@ -166,6 +166,14 @@ export class Account extends EventTarget {
 
   /** Watch for changes here, and look for changes from elsewhere when you come back to the page. */
   start() {
+    // Signed in, out or as someone else in another tab: follow it, or this tab would act for the old account.
+    globalThis.addEventListener?.('storage', (e) => {
+      if (e.key !== KEY) return;
+      const next = JSON.parse(e.newValue || 'null');
+      if (next?.token === this.me?.token) return void (next && Object.assign(this.me, next));
+      this.me = next;
+      this.dispatchEvent(new Event('change'));
+    });
     let last = '', still = true;
     const look = () => JSON.stringify([...Object.values(PLACES).map((k) => this.store.getItem(k)), this.read('settings')]);
     const go = (o) => this.sync(o).then(() => (this.error = ''), (e) => (this.error = e.message)).then(() => this.dispatchEvent(new Event('change')));
