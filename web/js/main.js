@@ -310,7 +310,7 @@ function autoOnTrack(t) {
 
 function autoTick(dt) {
   if (autoState.decided || !settings.autoPick || !audio.active || player.state.paused) return;
-  if (settings.mode === 'cover') return void (autoState.decided = true);
+  if (['cover', 'spectrum', 'tunnel'].includes(settings.mode)) return void (autoState.decided = true);
   const since = performance.now() - autoState.t0;
   if (since < 1500 || !engine.levels.live) return; // skip the crossfade from the last song
   autoState.sum += engine.levels.corr;
@@ -327,6 +327,8 @@ function autoTick(dt) {
 
 function updateModeUI() {
   for (const b of document.querySelectorAll('.modes [data-mode]')) b.setAttribute('aria-selected', String(b.dataset.mode === settings.mode));
+  const nav = $('.modes'), on = nav.querySelector(`[data-mode="${settings.mode}"]`);
+  if (nav.scrollWidth > nav.clientWidth) nav.scrollTo({ left: on.offsetLeft - nav.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2, behavior: 'smooth' });
   const tag = modeHow === 'auto' ? ' · AUTO' : modeHow === 'saved' ? ' · SAVED' : '';
   $('#hud-mode').textContent = MODES.find((m) => m.id === settings.mode).label.toUpperCase() + tag;
 }
@@ -626,7 +628,7 @@ document.addEventListener('keydown', (e) => {
   if (k === ' ') {
     e.preventDefault();
     player.togglePlay();
-  } else if (k >= '1' && k <= '5') setMode(MODES[Number(k) - 1].id);
+  } else if (k >= '1' && k <= String(MODES.length)) setMode(MODES[Number(k) - 1].id);
   else if (k === 'ArrowRight' && e.shiftKey) player.next();
   else if (k === 'ArrowLeft' && e.shiftKey) player.prev();
   else if (k === 'f' || k === 'F') toggleFullscreen();
@@ -816,6 +818,8 @@ function readout(now) {
   else if (mode === 'phase') mid = `PHASE τ ${((s.tau / buf.sampleRate) * 1000).toFixed(2)} ms`;
   else if (mode === 'polar') mid = `POLAR ${(s.timeDiv * 10).toFixed(0)} ms`;
   else if (mode === 'cover') mid = 'COVER';
+  else if (mode === 'spectrum') mid = '32 Hz – 16 kHz';
+  else if (mode === 'tunnel') mid = 'TUNNEL';
   else mid = `XY${s.rotate ? ' M/S' : ''}${s.swapXY ? ' Y↔X' : ''}`;
   if (s.rotation && (mode === 'xy' || mode === 'phase')) mid += ` · ${s.rotation}°`;
   if (z !== 1) mid += ` · ×${z.toFixed(2)}`;

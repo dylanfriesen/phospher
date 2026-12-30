@@ -54,6 +54,15 @@ export const DEFAULTS = Object.freeze({
   hitSense: 0.5, // how easily a hit fires, 0..1
   drop: 0, // Polar: how far quiet parts calm down and drops let loose, 0..1 (0 = off)
   dropColor: true, // with drop on: the beam changes colour in a drop
+  // spectrum
+  specStyle: 'bars', // bars | line | ring
+  specBars: 64,
+  specFall: 0.45, // how fast bars drop, 0..1
+  specPeaks: true, // small caps that stay up for a moment
+  // tunnel
+  tunSpeed: 0.4,
+  tunRings: 14,
+  tunTwist: 0.62, // 0.5 = straight, either side turns that way
   detail: 0.55,
   wobble: 0.3,
   pulse: 0.6,
@@ -69,6 +78,8 @@ export const MODES = [
   { id: 'sweep', label: 'Sweep', hint: 'Classic triggered waveform' },
   { id: 'polar', label: 'Polar', hint: 'Waveform wrapped around a circle' },
   { id: 'cover', label: 'Cover', hint: 'Album art traced by the beam' },
+  { id: 'spectrum', label: 'Spectrum', hint: 'Bass on the left, treble on the right' },
+  { id: 'tunnel', label: 'Tunnel', hint: 'The waveform as rings, flying towards you' },
 ];
 
 // Phosphor colours. rgb is the per-channel absorption used by the tonemapper:
@@ -89,7 +100,7 @@ export const RANGES = {
   velocity: [0, 1], afterglow: [0, 1], gain: [0.25, 4], delay: [0, 500], ch1Gain: [0.1, 10], ch2Gain: [0.1, 10],
   ch1Pos: [-1, 1], ch2Pos: [-1, 1], lowpass: [0, 20000], rotation: [-180, 180], zoom: [0.25, 4],
   trigLevel: [-1, 1], hPos: [-1, 1], tau: [1, 480], timeDiv: [0.05, 20], symmetry: [1, 8], speed: [0, 1],
-  echo: [0, 1], reach: [0, 1], hitSense: [0, 1], drop: [0, 1], detail: [0.1, 1], wobble: [0, 1], pulse: [0, 1],
+  echo: [0, 1], reach: [0, 1], hitSense: [0, 1], drop: [0, 1], detail: [0.1, 1], specBars: [12, 128], specFall: [0, 1], tunSpeed: [0, 1], tunRings: [6, 40], tunTwist: [0, 1], wobble: [0, 1], pulse: [0, 1],
 };
 
 /** Keep only known keys of the right type, in range, with valid choices: stored settings, templates and links. */
@@ -104,6 +115,7 @@ export function sanitize(raw) {
   if (out.tint && !TINTS[out.tint]) delete out.tint;
   const choices = {
     coverStyle: ['lines', 'spiral'],
+    specStyle: ['bars', 'line', 'ring'],
     ultraLayout: ['wide', 'three', 'off'],
     gratStyle: ['full', 'cross', 'frame', 'off'],
     coupling: ['ac', 'dc'],
@@ -264,6 +276,18 @@ export const STARTERS = [
   {
     id: 'spiral', name: 'Spiral Portrait', tag: 'Cover · spiral scan', desc: 'The cover scanned as one glowing spiral on a curved amber tube.',
     values: { mode: 'cover', coverStyle: 'spiral', detail: 0.7, wobble: 0.15, pulse: 0.5, tint: 'p3', curve: true, bloom: 0.9, persistence: 0.5, gratStyle: 'off' },
+  },
+  {
+    id: 'analyzer', name: 'Analyzer', tag: 'Spectrum · bars', desc: 'Bass to treble as glowing bars with peaks that hang in the air.',
+    values: { mode: 'spectrum', specStyle: 'bars', specBars: 48, specFall: 0.45, specPeaks: true, tint: 'p31', persistence: 0.35, bloom: 1, intensity: 1.2, gratStyle: 'frame', graticule: 0.4 },
+  },
+  {
+    id: 'corona', name: 'Corona', tag: 'Spectrum · ring', desc: 'The spectrum wrapped into a ring that flares with the bass.',
+    values: { mode: 'spectrum', specStyle: 'ring', specBars: 96, specFall: 0.5, specPeaks: false, tint: 'p3', persistence: 0.6, bloom: 1.6, intensity: 1.2, afterglow: 0.3, gratStyle: 'off' },
+  },
+  {
+    id: 'hyperspace', name: 'Hyperspace', tag: 'Tunnel · fast', desc: 'Rings of sound rushing past. Bass and hits push you faster.',
+    values: { mode: 'tunnel', tunSpeed: 0.45, tunRings: 14, tunTwist: 0.66, timeDiv: 1.2, tint: 'p7', persistence: 0.12, bloom: 1.5, intensity: 1.5, gratStyle: 'off' },
   },
   {
     id: 'vintage', name: 'Vintage Tube', tag: 'XY · amber', desc: 'A warm amber tube with a long afterglow and a centre cross.',

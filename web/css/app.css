@@ -791,3 +791,15 @@ body.panning #scope { cursor: grabbing; }
 .starter-top b { font-weight: 650; font-size: 13px; }
 .starter-tag { font: 600 9.5px/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--phos); opacity: 0.8; }
 .starter-desc { font-size: 11.5px; line-height: 1.35; color: var(--dim); }
+
+/* seven modes: tighten the top bar as the window narrows, then let the tabs scroll */
+@media (max-width: 1380px) and (min-width: 900px) {
+  .brand-word { display: none; }
+  .topbar { grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; }
+  .modes { justify-self: center; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .modes button { padding: 0 11px; letter-spacing: 0.07em; flex: none; }
+}
+@media (max-width: 1180px) and (min-width: 900px) {
+  .runbar .single, #btn-shot { display: none; }
+  .top-actions .pill { max-width: 150px; }
+}

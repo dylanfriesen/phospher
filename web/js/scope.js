@@ -2,6 +2,8 @@
 
 import { clamp, lerp } from './util.js';
 import { DropDetector } from './drop.js';
+import { Spectrum } from './spectrum.js';
+import { Tunnel } from './tunnel.js';
 import { BREAK } from './renderer.js';
 
 const TAU = Math.PI * 2;
@@ -47,6 +49,8 @@ export class ScopeEngine {
     this.crossN = 0;
     this.crossT = 0;
     this.drop = new DropDetector();
+    this.spectrum = new Spectrum();
+    this.tunnel = new Tunnel();
     this.turn = 0; // Polar's rotation
     this.spin = 0; // extra turning speed from hits in a drop
     this.spinDir = 1;
@@ -199,6 +203,59 @@ export class ScopeEngine {
     }
     const rms = n > 0 ? Math.sqrt(e / n) : 0, was = this.loud || 0;
     return was + (rms - was) * (1 - Math.exp(-this.dt / (rms > was ? 0.004 : 0.03 + 0.05 * (1 - speed))));
+  }
+
+  /** Spectrum strokes through `to(x, y)`. Every stroke is cut into equal steps, so tall bars glow like short ones. */
+  drawSpectrum(end, s, to) {
+    const bars = Math.round(s.specBars), sp = this.spectrum;
+    sp.update(this.buf, end, bars, s.specFall, this.dt);
+    let cx = 0, cy = 0;
+    const move = (x, y) => (to(BREAK, 0), to(x, y), (cx = x), (cy = y));
+    const line = (x, y) => {
+      const n = Math.max(1, Math.ceil(Math.hypot(x - cx, y - cy) / 0.02));
+      for (let i = 1; i <= n; i++) to(cx + ((x - cx) * i) / n, cy + ((y - cy) * i) / n);
+      cx = x;
+      cy = y;
+    };
+    if (s.specStyle === 'ring') {
+      // Bass at the bottom, treble at the top, the same on both sides.
+      const at = (b, r, side) => {
+        const a = -Math.PI / 2 + side * ((b + 0.5) / bars) * Math.PI + this.turn * 0.4;
+        return [r * Math.cos(a), r * Math.sin(a)];
+      };
+      const r0 = 0.44 + 0.05 * sp.level[Math.min(2, bars - 1)];
+      for (const side of [1, -1])
+        for (let b = 0; b < bars; b++) {
+          move(...at(b, r0, side));
+          line(...at(b, r0 + 0.012 + 0.52 * sp.level[b], side));
+          if (s.specPeaks) {
+            const r = r0 + 0.035 + 0.52 * sp.peak[b];
+            move(...at(b - 0.3, r, side));
+            line(...at(b + 0.3, r, side));
+          }
+        }
+      return;
+    }
+    const w = 1.92 / bars, x0 = -0.96, floor = -0.86, tall = 1.7;
+    if (s.specStyle === 'line') {
+      move(x0, floor + tall * sp.level[0]);
+      for (let b = 0; b < bars; b++) line(x0 + (b + 0.5) * w, floor + tall * sp.level[b]);
+      line(x0 + 1.92, floor + tall * sp.level[bars - 1]);
+    }
+    for (let b = 0; b < bars; b++) {
+      const l = x0 + (b + 0.14) * w, r = x0 + (b + 0.86) * w, y = floor + tall * sp.level[b];
+      if (s.specStyle === 'bars') {
+        move(l, floor);
+        line(l, y);
+        line(r, y);
+        line(r, floor);
+      }
+      if (s.specPeaks) {
+        const p = floor + 0.03 + tall * sp.peak[b];
+        move(l, p);
+        line(r, p);
+      }
+    }
   }
 
   /** Beam points for one screen in `mode`, into this.out. */
@@ -380,6 +437,34 @@ export class ScopeEngine {
           }
         }
       }
+    } else if (mode === 'spectrum') {
+      square = s.specStyle === 'ring';
+      const o = this.room(45000); // the most 128 full-height bars with peaks can need
+      if (b > 0) this.drawSpectrum(b, s, (x, y) => {
+        if (x > 1e5) {
+          o[count * 2] = x;
+          o[count * 2 + 1] = 0;
+          count++;
+        } else if (square) put(o, x, y);
+        else {
+          o[count * 2] = c1(x);
+          o[count * 2 + 1] = c1((y + 0.86) * zoom - 0.86 + py);
+          count++;
+        }
+      });
+    } else if (mode === 'tunnel') {
+      const W = clamp(Math.round((s.timeDiv * 10 * buf.sampleRate) / 1000), 64, 30000);
+      if (b > W + 2) {
+        this.tunnel.step(this.dt, s, { bass: bands.bass || 0, hit: bands.hit || 0, level: this.drop.level }, (i) => {
+          const j = b - W + Math.floor((i * W) / 240);
+          return (buf.L(j) * a1 + buf.R(j) * a2) * 0.5 * g * 0.2;
+        });
+      }
+      const { extras, meanSeg } = this.tunnel.draw((o, i, x, y) => {
+        o[i * 2] = x * zoom + px;
+        o[i * 2 + 1] = y * zoom + py;
+      });
+      return { count: 0, square, meanSeg, points: this.out, extras, flash: 0 };
     } else if (mode === 'cover') {
       const P = cover.sample(now);
       if (P) {

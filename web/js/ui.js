@@ -284,6 +284,20 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
         phase: () => [row(K({ key: 'tau', label: 'Delay', min: 1, max: 480, log: true, step: 1, fmt: (v) => `${((v / sampleRate()) * 1000).toFixed(2)} ms` }))],
         sweep: () => [tip('Time/div, trigger and dual trace are on the Timebase tab.')],
         polar: () => [S({ key: 'echoMode', label: 'Echo rings', options: [['hits', 'On hits'], ['steady', 'Steady']] }), row(K({ key: 'speed', label: 'Speed', min: 0, max: 1, fmt: pct }), K({ key: 'symmetry', label: 'Symmetry', min: 1, max: 8, step: 1, fmt: (v) => `${Math.round(v)}×` }), K({ key: 'echo', label: 'Echo', min: 0, max: 1, fmt: (v) => (v ? `${Math.round(v * 100)}%` : 'Off') }), K({ key: 'reach', label: 'Reach', min: 0, max: 1, fmt: pct }), K({ key: 'hitSense', label: 'Hit sense', min: 0, max: 1, fmt: (v) => `${Math.round(v * 100)}%` }), K({ key: 'drop', label: 'Drop', min: 0, max: 1, fmt: (v) => (v ? `${Math.round(v * 100)}%` : 'Off') }), K({ key: 'timeDiv', label: 'Window', min: 0.3, max: 20, log: true, fmt: (v) => `${(v * 10).toFixed(v < 1 ? 1 : 0)} ms` })), btns(L({ key: 'dropColor', label: 'Drop colour' }))],
+        spectrum: () => [
+          S({ key: 'specStyle', label: 'Style', options: [['bars', 'Bars'], ['line', 'Line'], ['ring', 'Ring']] }),
+          grid(
+            K({ key: 'specBars', label: 'Bands', min: 12, max: 128, step: 1, fmt: (v) => String(Math.round(v)) }),
+            K({ key: 'specFall', label: 'Fall', min: 0, max: 1, fmt: pct })),
+          btns(L({ key: 'specPeaks', label: 'Peaks' })),
+        ],
+        tunnel: () => [
+          grid(
+            K({ key: 'tunSpeed', label: 'Flight', min: 0, max: 1, fmt: pct }),
+            K({ key: 'tunRings', label: 'Rings', min: 6, max: 40, step: 1, fmt: (v) => String(Math.round(v)) }),
+            K({ key: 'tunTwist', label: 'Twist', min: 0, max: 1, fmt: (v) => (Math.abs(v - 0.5) < 0.01 ? 'Off' : `${v > 0.5 ? '+' : '−'}${Math.round(Math.abs(v - 0.5) * 200)}%`) }),
+            K({ key: 'timeDiv', label: 'Window', min: 0.3, max: 20, log: true, fmt: (v) => `${(v * 10).toFixed(v < 1 ? 1 : 0)} ms` })),
+        ],
         cover: () => [
           S({ key: 'coverStyle', label: 'Style (C)', options: [['lines', 'Lines'], ['spiral', 'Spiral scan']] }),
           grid(

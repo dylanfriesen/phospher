@@ -84,14 +84,15 @@ test('the basic start happens once and keeps the old setup as a template', () =>
 });
 
 test('every mode draws finite points, and never more than its buffer holds', () => {
-  for (const mode of ['xy', 'phase', 'sweep', 'polar'])
+  for (const mode of ['xy', 'phase', 'sweep', 'polar', 'spectrum', 'tunnel'])
     for (const extra of [{}, { symmetry: 8, echo: 1, echoMode: 'steady', smooth: 8, dual: true, timeDiv: 20 }, { timeDiv: 0.05, mag10: true }]) {
       const buf = new SignalBuffer();
       sine(buf, 2.5);
       const eng = new ScopeEngine(buf);
       const s = { ...S.DEFAULTS, ...extra, mode };
       eng.frame(1 / 60, s, null, quiet, 1);
-      const [r] = eng.frame(1 / 60, s, null, quiet, 1.02);
+      const [f] = eng.frame(1 / 60, s, null, quiet, 1.02);
+      const r = mode === 'tunnel' ? f.extras[0] : f; // the tunnel is all extra rings
       assert.ok(r.count > 10, `${mode} drew ${r.count}`);
       assert.ok(r.count * 2 <= r.points.length, `${mode} overflowed`);
       for (let i = 0; i < r.count * 2; i++) assert.ok(Number.isFinite(r.points[i]), `${mode} point ${i}`);
@@ -305,4 +306,20 @@ test('Delay holds the picture and the beats back by the same time', () => {
   const d = new BandDelay(), seen = [];
   for (let f = 0; f < 60; f++) if (d.next({ bass: 0, beat: 0, hit: f === 10 ? 1 : 0 }, f / 100, 200).hit) seen.push(f);
   assert.deepEqual(seen.map((x) => Math.abs(x - 30) <= 1), [true]);
+});
+
+test('spectrum: a tone lights its own band, at any volume, and silence is flat', async () => {
+  const { Spectrum } = await import('../web/js/spectrum.js');
+  for (const [hz, volume] of [[60, 0.5], [1000, 0.5], [1000, 0.02], [8000, 0.3]]) {
+    const buf = new SignalBuffer(), sp = new Spectrum(), n = 48000, x = Float32Array.from({ length: n }, (_, i) => volume * Math.sin((2 * Math.PI * hz * i) / 48000));
+    buf.write(x, x);
+    for (let i = 0; i < 60; i++) sp.update(buf, buf.w - 10, 64, 0.5, 1 / 60);
+    const best = sp.level.indexOf(Math.max(...sp.level)), f = 32 * 2 ** ((Math.log2(500) * (best + 0.5)) / 64);
+    assert.ok(Math.abs(Math.log2(f / hz)) < 0.2, `${hz} Hz showed at ${f.toFixed(0)}`);
+    assert.ok(sp.level[best] > 0.9);
+  }
+  const buf = new SignalBuffer(), sp = new Spectrum();
+  buf.write(new Float32Array(9000), new Float32Array(9000));
+  for (let i = 0; i < 60; i++) sp.update(buf, 8000, 64, 0.5, 1 / 60);
+  assert.ok(Math.max(...sp.level) === 0);
 });
