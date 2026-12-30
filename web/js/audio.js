@@ -1,6 +1,10 @@
 // Signal input: a stereo ring buffer, plus capture from a tab, the screen or an input device.
 
 import { clamp } from './util.js';
+import { SoftAnalyser } from './soft-analyser.js';
+
+/** The helper on this PC (helper/windows). */
+export const HELPER = 'ws://127.0.0.1:8463';
 
 /** Stereo ring buffer with a read cursor that advances in real time, a fixed latency behind the writer. */
 export class SignalBuffer {
@@ -221,8 +225,69 @@ export class AudioInput extends EventTarget {
     await this.start(ready, stream, 'input', track?.label?.replace(/\s*\(.*?\)\s*$/, '') || 'Audio input');
   }
 
+  /**
+   * Hear this PC through the helper program: no share dialog, no banner, no click. Resolves once connected.
+   * If the helper goes away later, it is found again by itself.
+   */
+  helper(app = 'chrome') {
+    return new Promise((ok, no) => {
+      const an = new SoftAnalyser();
+      const label = app === 'spotify' ? 'Spotify app' : 'This PC';
+      const line = { over: false, ws: null, stop: () => ((line.over = true), line.ws?.close()) };
+      let known = false, wait = 1000;
+      const connect = () => {
+        const ws = (line.ws = new WebSocket(`${HELPER}/?app=${app}`));
+        ws.binaryType = 'arraybuffer';
+        ws.onmessage = (e) => {
+          if (line.over) return;
+          if (typeof e.data === 'string') {
+            const note = JSON.parse(e.data);
+            wait = 1000;
+            if (!known) {
+              known = true;
+              this.detach(true);
+              this.buf.reset(note.rate);
+              this.rate = note.rate;
+              this.nodes = { an };
+              this.stream = { getTracks: () => [line], getAudioTracks: () => [] };
+              this.kind = 'pc';
+              this.label = label;
+              this.channels = 2;
+              this.freq = new Uint8Array(an.frequencyBinCount);
+              ok();
+            }
+            this.waiting = note.state !== 'live';
+            this.dispatchEvent(new Event('helper'));
+            return;
+          }
+          const x = new Float32Array(e.data), n = x.length / 2, l = new Float32Array(n), r = new Float32Array(n);
+          for (let i = 0; i < n; i++) {
+            l[i] = x[2 * i];
+            r[i] = x[2 * i + 1];
+          }
+          this.onsound?.(l, r, this.rate);
+          an.write(l, r);
+          this.buf.write(l, r);
+        };
+        ws.onclose = () => {
+          if (line.over) return;
+          if (!known) {
+            line.over = true;
+            return no(Object.assign(new Error('The Phosphor helper is not running on this PC, or Chrome blocked the connection.'), { name: 'NoHelper' }));
+          }
+          this.waiting = true;
+          this.dispatchEvent(new Event('helper'));
+          setTimeout(() => !line.over && connect(), wait);
+          wait = Math.min(15000, wait * 2);
+        };
+      };
+      connect();
+    });
+  }
+
   attach(stream, kind, label) {
     this.detach(true);
+    this.rate = this.ctx.sampleRate;
     const ctx = this.ctx;
     const src = ctx.createMediaStreamSource(stream);
     const tap = new AudioWorkletNode(ctx, 'scope-tap', {
@@ -264,7 +329,8 @@ export class AudioInput extends EventTarget {
   }
 
   detach(quiet = false) {
-    if (this.nodes) {
+    this.waiting = false;
+    if (this.nodes?.tap) {
       const { src, tap, an, mute } = this.nodes;
       tap.port.onmessage = null;
       for (const n of [src, tap, an, mute]) {
@@ -339,7 +405,7 @@ export class AudioInput extends EventTarget {
     this.sinceFft = 0;
     const an = this.nodes.an;
     an.getByteFrequencyData(this.freq);
-    const binHz = this.ctx.sampleRate / an.fftSize;
+    const binHz = (this.rate || this.ctx.sampleRate) / an.fftSize;
     const top = Math.max(2, Math.ceil(140 / binHz));
     let s = 0;
     for (let i = 1; i <= top; i++) s += this.freq[i];

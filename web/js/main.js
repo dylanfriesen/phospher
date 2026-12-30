@@ -138,14 +138,14 @@ function applyTint() {
 // ---------------------------------------------------------------------------
 // Signal source
 
-const SOURCE_LABEL = { demo: 'Demo signal', off: 'No signal', tab: 'This tab', display: 'Shared audio', input: 'Audio input' };
+const SOURCE_LABEL = { demo: 'Demo signal', off: 'No signal', tab: 'This tab', display: 'Shared audio', input: 'Audio input', pc: 'This PC' };
 const SRC_KEY = 'phosphor.source.v1';
 
 // The last real input, so a reload is one click (or zero, for an already-permitted audio input).
 function savedSource() {
   try {
     const s = JSON.parse(localStorage.getItem(SRC_KEY) || 'null');
-    return s && ['tab', 'display', 'input'].includes(s.kind) ? s : null;
+    return s && ['tab', 'display', 'input', 'pc'].includes(s.kind) ? s : null;
   } catch {
     return null;
   }
@@ -153,13 +153,13 @@ function savedSource() {
 
 function rememberSource(kind) {
   if (kind === 'demo' || kind === 'off') return localStorage.removeItem(SRC_KEY);
-  const deviceId = kind === 'input' ? audio.stream?.getAudioTracks()[0]?.getSettings().deviceId || '' : undefined;
+  const deviceId = kind === 'input' ? audio.stream?.getAudioTracks()[0]?.getSettings().deviceId || '' : kind === 'pc' ? audio.app : undefined;
   localStorage.setItem(SRC_KEY, JSON.stringify({ kind, deviceId, label: audio.label }));
 }
 
 function updateSourceUI() {
   const saved = !audio.active && savedSource();
-  const label = audio.active ? audio.label : saved ? `Reconnect ${saved.label || SOURCE_LABEL[saved.kind]}` : SOURCE_LABEL[source];
+  const label = audio.active ? (audio.waiting ? `${audio.label}: waiting` : audio.label) : saved ? `Reconnect ${saved.label || SOURCE_LABEL[saved.kind]}` : SOURCE_LABEL[source];
   $('#source-label').textContent = label;
   $('#btn-source').dataset.state = audio.active ? 'live' : saved ? 'saved' : source === 'demo' ? 'demo' : 'off';
   for (const el of document.querySelectorAll('[data-source]')) el.classList.toggle('current', el.dataset.source === source);
@@ -173,6 +173,10 @@ async function setSource(kind, arg, { quiet = false } = {}) {
     } else if (kind === 'tab') await audio.display(true);
     else if (kind === 'display') await audio.display(false);
     else if (kind === 'input') await audio.useInput(arg);
+    else if (kind === 'pc') {
+      await audio.helper(arg);
+      audio.app = arg;
+    }
     source = kind;
     rememberSource(kind);
     updateSourceUI();
@@ -180,7 +184,10 @@ async function setSource(kind, arg, { quiet = false } = {}) {
     if (audio.active && !quiet) toast(`Listening to ${audio.label.toLowerCase()}`, { timeout: 2500 });
     armResume();
   } catch (e) {
-    if (kind === 'input' && e?.name === 'NotAllowedError') toast('The browser is blocking audio input for this site. Allow the microphone in its site settings.', { kind: 'error', timeout: 9000 });
+    if (e?.name === 'NoHelper') {
+      updateSourceUI();
+      toast(quiet ? 'The Phosphor helper is not running, so the scope can’t hear this PC.' : e.message, { kind: 'error', timeout: 9000, action: quiet ? { label: 'Try again', fn: () => setSource('pc', arg) } : undefined });
+    } else if (kind === 'input' && e?.name === 'NotAllowedError') toast('The browser is blocking audio input for this site. Allow the microphone in its site settings.', { kind: 'error', timeout: 9000 });
     else if (e?.name === 'OverconstrainedError' || e?.name === 'NotFoundError') {
       toast('That audio input is not connected. Pick another one.', { kind: 'error', timeout: 7000 });
       openSource();
@@ -200,9 +207,11 @@ audio.addEventListener('ended', () => {
   });
 });
 
+audio.addEventListener('helper', updateSourceUI);
+
 // Browsers keep an AudioContext suspended until the page gets a click or key press.
 function armResume() {
-  if (!audio.ctx || audio.ctx.state === 'running') return;
+  if (!audio.ctx || audio.ctx.state === 'running' || audio.kind === 'pc') return;
   toast('Click anywhere to start the audio.', { timeout: 6000 });
   const go = () => {
     audio.ctx?.resume();
@@ -216,6 +225,7 @@ function armResume() {
 async function restoreSource() {
   const s = savedSource();
   if (!s) return;
+  if (s.kind === 'pc') return setSource('pc', s.deviceId, { quiet: true });
   if (s.kind === 'input') {
     // Microphone-style permission persists per site, so an input can reconnect without asking.
     let state = 'prompt';
@@ -242,6 +252,7 @@ async function openSource() {
   const dlg = $('#source-dialog');
   const sel = $('#input-select');
   const canDisplay = !!navigator.mediaDevices?.getDisplayMedia;
+  $('#pc-option').hidden = !/Windows/.test(navigator.userAgent);
   for (const el of dlg.querySelectorAll('[data-needs="display"]')) el.disabled = !canDisplay;
   $('#source-note').textContent = canDisplay
     ? 'Capture stays on this device: audio is analysed in the page and never sent anywhere.'
@@ -567,7 +578,7 @@ $('#btn-shot').addEventListener('click', () => (shotPending = true));
 $('#btn-hide').addEventListener('click', () => body.classList.toggle('immersive'));
 for (const b of document.querySelectorAll('.modes [data-mode]')) b.addEventListener('click', () => setMode(b.dataset.mode));
 for (const b of document.querySelectorAll('#source-dialog [data-source]'))
-  b.addEventListener('click', () => setSource(b.dataset.source, b.dataset.source === 'input' ? $('#input-select').value : undefined));
+  b.addEventListener('click', () => setSource(b.dataset.source, b.dataset.source === 'input' ? $('#input-select').value : b.dataset.source === 'pc' ? $('#pc-app').value : undefined));
 $('#source-close').addEventListener('click', () => $('#source-dialog').close());
 $('#source-dialog').addEventListener('click', (e) => {
   if (e.target === e.currentTarget) e.currentTarget.close();

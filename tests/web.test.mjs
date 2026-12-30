@@ -524,3 +524,38 @@ test('QR code: the shape of a known-good one', async () => {
   }
   assert.throws(() => qr('x'.repeat(107)));
 });
+
+test('helper: sound arrives, a lost line is found again, stopping is final', async () => {
+  const { AudioInput } = await import('../web/js/audio.js');
+  const made = [], Real = globalThis.WebSocket, later = globalThis.setTimeout;
+  globalThis.WebSocket = class { constructor(u) { this.url = u; made.push(this); } close() { this.closed = true; this.onclose?.(); } };
+  globalThis.setTimeout = (f) => later(f, 1);
+  try {
+    const a = new AudioInput(new SignalBuffer());
+    const failed = a.helper();
+    made[0].onclose();
+    await assert.rejects(failed, { name: 'NoHelper' });
+    assert.equal(a.active, false);
+    const p = a.helper('spotify');
+    const live = { data: JSON.stringify({ state: 'live', rate: 48000 }) };
+    made[1].onmessage(live);
+    await p;
+    assert.match(made[1].url, /app=spotify$/);
+    const x = new Float32Array(960);
+    for (let i = 0; i < 480; i++) (x[2 * i] = 0.5), (x[2 * i + 1] = -0.25);
+    made[1].onmessage({ data: x.buffer });
+    assert.deepEqual([a.buf.w, a.buf.L(5), a.buf.R(5), a.waiting], [480, 0.5, -0.25, false]);
+    made[1].onclose();
+    assert.equal(a.waiting, true);
+    await new Promise((r) => later(r, 20));
+    assert.equal(made.length, 3);
+    made[2].onmessage(live);
+    assert.equal(a.waiting, false);
+    a.detach();
+    await new Promise((r) => later(r, 20));
+    assert.deepEqual([made.length, a.active], [3, false]);
+  } finally {
+    globalThis.WebSocket = Real;
+    globalThis.setTimeout = later;
+  }
+});

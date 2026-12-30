@@ -14,7 +14,7 @@
 	rewrite /callback /index.html
 
 	header {
-		Content-Security-Policy "default-src 'self'; script-src 'self' https://sdk.scdn.co; frame-src https://sdk.scdn.co https://*.spotify.com; connect-src 'self' https://lrclib.net https://api.spotify.com https://accounts.spotify.com https://*.spotify.com https://i.scdn.co https://*.scdn.co https://*.spotifycdn.com wss://*.spotify.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		Content-Security-Policy "default-src 'self'; script-src 'self' https://sdk.scdn.co; frame-src https://sdk.scdn.co https://*.spotify.com; connect-src 'self' https://lrclib.net ws://127.0.0.1:8463 https://api.spotify.com https://accounts.spotify.com https://*.spotify.com https://i.scdn.co https://*.scdn.co https://*.spotifycdn.com wss://*.spotify.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 		Permissions-Policy "camera=(), geolocation=(), payment=(), usb=()"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"

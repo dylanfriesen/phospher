@@ -136,3 +136,7 @@ Hits came from spectral flux on the analyser's dB bytes, where a shimmer (piano 
 
 - **Account:** scrypt passwords, hashed session tokens, guesses slowed per name, one JSON file per person in `data/users` (git-ignored). Carries templates, looks, stars, pins and dial settings; per-screen things (Delay, ultrawide layout, clips) stay put. Changes on two devices are merged; dials only change on sign-in, reload or Sync now. No email, so a forgotten password is reset with `docker exec phosphor-accounts node /app/server.mjs reset NAME` and a container restart.
 - **Phone remote:** the screen makes a random key and shows it as a QR code (`qr.js`). Screen and phones each hold an event stream; the server passes messages between holders of the same key and stores nothing. The screen checks every command.
+
+## 2026-12-30: "This PC" sound source
+
+`helper/windows`: a 14 kB program that captures what one program plays (Windows process loopback) and hands it to the page on `ws://127.0.0.1:8463`. No share dialog, no banner, reconnects by itself. It accepts only the Phosphor origins listed in the source, listens on this PC only, and captures only while a page is connected. `install.ps1` compiles it with the C# compiler in Windows and starts it at sign-in; `-Remove` takes it off. The page needs no AudioContext for it: `soft-analyser.js` stands in for the browser's analyser.

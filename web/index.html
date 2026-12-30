@@ -133,6 +133,10 @@
   </header>
   <p class="sheet-intro">Spotify doesn’t hand its audio to web pages, so Phosphor listens to what your computer plays instead.</p>
   <div class="source-options">
+    <div class="source-opt input" id="pc-option" hidden>
+      <b>This PC</b><span>Hears Chrome or the Spotify app by itself, every time, with no share dialog and no banner. Needs the small Phosphor helper.</span>
+      <div class="row"><select id="pc-app" aria-label="Program to hear"><option value="chrome">Chrome (every tab)</option><option value="spotify">Spotify app</option></select><button class="btn sm" data-source="pc">Use</button></div>
+    </div>
     <button class="source-opt" data-source="tab" data-needs="display">
       <b>This tab</b><span>Play music here, then share this tab with its audio. The best option.</span><em>Recommended</em>
     </button>
