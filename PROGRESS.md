@@ -111,3 +111,5 @@ The herdr strip runs `phosphor-mini json` every 2 s while playing. Each run was 
 The page had the same fault: Spotify's response didn't list Retry-After as readable by browsers, so it assumed 1 s and kept asking. It now waits 5 s, 15 s, 45 s ... up to 15 min, remembers that across reloads and tabs, and polls every 15 s (was 6) while music plays in the browser.
 
 **The herdr strip is switched off** (2026-12-29, on request): while `~/.config/phosphor-mini/strip-off` exists on kanto, `phosphor-mini json` answers `{}` without contacting Spotify, so the strip shows "Nothing playing". Delete the file to bring it back.
+
+- **Rotation** only worked in XY and Phase. It now turns every picture except Sweep and flat spectrum bars, and **Spin** keeps it turning.

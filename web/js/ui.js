@@ -256,6 +256,7 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
         section('Sync', row(K({ key: 'delay', label: 'Delay', min: 0, max: 500, step: 5, fmt: (v) => `${Math.round(v)} ms` }), tip('If the picture moves before you hear the beat, turn this up until they line up.'))),
         section('Screen',
           row(K({ key: 'rotation', label: 'Rotation', min: -180, max: 180, bipolar: true, step: 1, fmt: (v) => `${Math.round(v)}°` }),
+            K({ key: 'spin', label: 'Spin', min: -1, max: 1, bipolar: true, fmt: (v) => (Math.abs(v) < 0.02 ? 'Off' : `${v > 0 ? '↺' : '↻'} ${Math.round(Math.abs(v) * 100)}%`) }),
             K({ key: 'zoom', label: 'Zoom', min: 0.25, max: 4, log: true, fmt: times }),
             h('div', { class: 'fp-cell' }, h('button', { class: 'btn ghost sm', text: 'Center', onclick: onResetView, title: 'Reset position, zoom and rotation' })))),
         tip('On the screen: scroll to zoom, drag to move, Shift-drag to rotate, double-click to reset.'),

@@ -1,6 +1,8 @@
 // What each control does, in plain words: shown at the foot of the controls panel.
 // `modes`: the modes a control works in, when that isn't all of them.
 
+const TURNS = ['xy', 'phase', 'polar', 'cover', 'spectrum', 'tunnel'];
+
 export const TIPS = {
   // display
   intensity: { text: 'How bright the beam is. Turn it up if the trace looks faint, down if it burns to white.' },
@@ -30,7 +32,8 @@ export const TIPS = {
   coupling: { text: 'AC keeps the trace centred by removing any constant offset. DC shows the signal as it is.' },
   autoGain: { text: 'Keeps the picture about the same size in quiet and loud songs.' },
   swapXY: { text: 'Swaps the channels, so left moves the beam up and down and right moves it sideways.', modes: ['xy'] },
-  rotation: { text: 'Turns the whole picture.', modes: ['xy', 'phase'] },
+  rotation: { text: 'Turns the whole picture. Not used by Sweep or flat spectrum bars.', modes: TURNS },
+  spin: { text: 'Keeps the picture turning by itself. The middle is still, either side turns that way.', modes: TURNS },
   zoom: { text: 'Makes the whole picture bigger or smaller. In Sweep it makes the waves taller.' },
 
   // timebase and trigger

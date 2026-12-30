@@ -35,6 +35,9 @@ function lanczos(U) {
 }
 const winL = new Float32Array(6), winR = new Float32Array(6), winD = new Float32Array(6);
 
+/** Rotation and Spin turn every picture except the ones that read from left to right. */
+export const canTurn = (mode, s) => mode !== 'sweep' && (mode !== 'spectrum' || s.specStyle === 'ring');
+
 export class ScopeEngine {
   constructor(buf) {
     this.buf = buf;
@@ -52,6 +55,7 @@ export class ScopeEngine {
     this.spectrum = new Spectrum();
     this.tunnel = new Tunnel();
     this.turn = 0; // Polar's rotation
+    this.spun = 0;
     this.spin = 0; // extra turning speed from hits in a drop
     this.spinDir = 1;
     this.dropHits = 0;
@@ -75,6 +79,8 @@ export class ScopeEngine {
     } else this.drop.update(buf, a, b, dt);
     this.motion(dt, s, bands);
     this.dt = dt;
+    // Spin: a steady turn on top of the Rotation dial, up to a full turn in about 5 seconds.
+    this.spun = s.spin ? (this.spun + this.dt * s.spin * Math.abs(s.spin) * 1.25) % (Math.PI * 2) : 0;
 
     // Levels and automatic gain from what just arrived.
     let peak = 0, sl = 0, sr = 0, slr = 0, diff = 0;
@@ -268,7 +274,7 @@ export class ScopeEngine {
     const kL = g * a1, kR = g * a2;
     // Screen transform for the square modes: rotate, zoom, then position.
     const zoom = s.zoom || 1;
-    const rad = (((mode === 'xy' || mode === 'phase') ? s.rotation : 0) * Math.PI) / 180;
+    const rad = canTurn(mode, s) ? (s.rotation * Math.PI) / 180 + this.spun : 0;
     const tc = Math.cos(rad) * zoom, ts = Math.sin(rad) * zoom, px = s.ch1Pos, py = s.ch2Pos;
     const put = (o, x, y) => {
       o[count * 2] = c1(x * tc - y * ts + px);
@@ -461,8 +467,8 @@ export class ScopeEngine {
         });
       }
       const { extras, meanSeg } = this.tunnel.draw((o, i, x, y) => {
-        o[i * 2] = x * zoom + px;
-        o[i * 2 + 1] = y * zoom + py;
+        o[i * 2] = x * tc - y * ts + px;
+        o[i * 2 + 1] = x * ts + y * tc + py;
       });
       return { count: 0, square, meanSeg, points: this.out, extras, flash: 0 };
     } else if (mode === 'cover') {

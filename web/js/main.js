@@ -4,7 +4,7 @@ import { settings, set, onChange, MODES, TINTS, DEFAULTS, applyLook, decodeLook,
 import { Renderer } from './renderer.js';
 import { SignalBuffer, AudioInput, BandDelay } from './audio.js';
 import { Demo } from './demo.js';
-import { ScopeEngine } from './scope.js';
+import { ScopeEngine, canTurn } from './scope.js';
 import { Cover } from './cover.js';
 import { loadArt, tracePath, spiralPath, textPath } from './trace.js';
 import * as auth from './auth.js';
@@ -744,7 +744,7 @@ function showValue(text) {
 const timeLabel = (ms) => (ms < 1 ? `${Math.round(ms * 1000)} µs` : `${ms.toFixed(ms < 10 ? 2 : 1)} ms`);
 
 function resetView() {
-  for (const k of ['zoom', 'ch1Pos', 'ch2Pos', 'rotation', 'hPos']) set(k, DEFAULTS[k]);
+  for (const k of ['zoom', 'ch1Pos', 'ch2Pos', 'rotation', 'spin', 'hPos']) set(k, DEFAULTS[k]);
   showValue('View reset');
 }
 
@@ -772,7 +772,7 @@ canvas.addEventListener('pointermove', (e) => {
   const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
   const d = renderer.dpr, R = renderer.rect;
   const ux = R.hh / d, uy = R.hh / d; // CSS px per scope unit
-  if (e.shiftKey && (settings.mode === 'xy' || settings.mode === 'phase')) {
+  if (e.shiftKey && canTurn(settings.mode, settings)) {
     let r = pan.s.rotation + dx * 0.5;
     r = ((((r + 180) % 360) + 360) % 360) - 180;
     set('rotation', Math.round(r));
@@ -821,7 +821,7 @@ function readout(now) {
   else if (mode === 'spectrum') mid = '32 Hz – 16 kHz';
   else if (mode === 'tunnel') mid = 'TUNNEL';
   else mid = `XY${s.rotate ? ' M/S' : ''}${s.swapXY ? ' Y↔X' : ''}`;
-  if (s.rotation && (mode === 'xy' || mode === 'phase')) mid += ` · ${s.rotation}°`;
+  if (s.rotation && canTurn(mode, s)) mid += ` · ${s.rotation}°`;
   if (z !== 1) mid += ` · ×${z.toFixed(2)}`;
   let right = M.freq ? `f ≈ ${M.freq >= 1000 ? `${(M.freq / 1000).toFixed(2)} kHz` : `${Math.round(M.freq)} Hz`}` : 'f —';
   if (mode === 'sweep') {

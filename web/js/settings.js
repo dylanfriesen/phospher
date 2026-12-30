@@ -33,6 +33,7 @@ export const DEFAULTS = Object.freeze({
   coupling: 'dc', // ac removes any DC offset
   lowpass: 0, // Hz, 0 = off
   rotation: 0, // degrees, XY and Phase
+  spin: 0, // -1..1, steady turning
   zoom: 1,
   // timebase and trigger (Sweep and Polar)
   trigSource: 'mid', // mid | l | r
@@ -98,7 +99,7 @@ export const TINTS = {
 export const RANGES = {
   intensity: [0.2, 3], persistence: [0, 1], beam: [0.6, 4], bloom: [0, 2.5], graticule: [0, 1],
   velocity: [0, 1], afterglow: [0, 1], gain: [0.25, 4], delay: [0, 500], ch1Gain: [0.1, 10], ch2Gain: [0.1, 10],
-  ch1Pos: [-1, 1], ch2Pos: [-1, 1], lowpass: [0, 20000], rotation: [-180, 180], zoom: [0.25, 4],
+  ch1Pos: [-1, 1], ch2Pos: [-1, 1], lowpass: [0, 20000], rotation: [-180, 180], spin: [-1, 1], zoom: [0.25, 4],
   trigLevel: [-1, 1], hPos: [-1, 1], tau: [1, 480], timeDiv: [0.05, 20], symmetry: [1, 8], speed: [0, 1],
   echo: [0, 1], reach: [0, 1], hitSense: [0, 1], drop: [0, 1], detail: [0.1, 1], specBars: [12, 128], specFall: [0, 1], tunSpeed: [0, 1], tunRings: [6, 40], tunTwist: [0, 1], wobble: [0, 1], pulse: [0, 1],
 };

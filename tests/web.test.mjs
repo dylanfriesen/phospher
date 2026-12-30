@@ -323,3 +323,21 @@ test('spectrum: a tone lights its own band, at any volume, and silence is flat',
   for (let i = 0; i < 60; i++) sp.update(buf, 8000, 64, 0.5, 1 / 60);
   assert.ok(Math.max(...sp.level) === 0);
 });
+
+test('Rotation and Spin turn the picture in every mode that can turn', () => {
+  const draw = (mode, extra) => {
+    const buf = new SignalBuffer(), eng = new ScopeEngine(buf);
+    sine(buf, 2.5);
+    const s = { ...S.DEFAULTS, mode, specStyle: 'ring', ...extra };
+    let f;
+    for (let i = 0; i < 5; i++) [f] = eng.frame(1 / 60, s, { sample: () => new Float32Array([0.5, 0, 0, 0.5]), reveal: () => 1 }, quiet, 1 + i / 60);
+    const r = f.extras?.[0] && mode === 'tunnel' ? f.extras[0] : f;
+    return [...r.points.slice(0, 400)].filter((v) => Math.abs(v) < 1e5);
+  };
+  const moved = (a, b) => a.some((v, i) => Math.abs(v - b[i]) > 0.01);
+  for (const mode of ['xy', 'phase', 'polar', 'cover', 'spectrum', 'tunnel']) {
+    assert.ok(!moved(draw(mode, {}), draw(mode, {})), `${mode} is steady`);
+    assert.ok(moved(draw(mode, {}), draw(mode, { rotation: 60 })), `${mode} ignores Rotation`);
+    assert.ok(moved(draw(mode, {}), draw(mode, { spin: 1 })), `${mode} ignores Spin`);
+  }
+});
