@@ -207,7 +207,7 @@ async function copyLink(url, what) {
   }
 }
 
-export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
+export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView, show, music, pin }) {
   let controls = [];
   let lastStarter = null; // prefill "Save" with the starter you last tried
   let tab = localStorage.getItem('phosphor.panelTab') || 'display';
@@ -364,6 +364,10 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
         if (e.key === 'Enter') saveTpl();
       });
       const act = (label, title, fn, cls = '') => h('button', { class: `tpl-act ${cls}`, title, 'aria-label': title, text: label, onclick: (e) => (e.stopPropagation(), fn()) });
+      const star = (ref, name) => {
+        const on = show.starred(ref);
+        return act(on ? '★' : '☆', on ? `Take “${name}” out of Auto show` : `Add “${name}” to Auto show`, () => (show.star(ref), render()), on ? 'star on' : 'star');
+      };
       const rows = list.map((t, i) => {
         const on = sameSetup(cur, t.values);
         const modeName = MODES.find((m) => m.id === (t.values.mode || DEFAULTS.mode))?.label || '';
@@ -375,6 +379,7 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
           onkeydown: (e) => e.key === 'Enter' && e.currentTarget.click() },
         h('span', { class: 'tpl-key', text: i < 9 ? String(i + 1) : '' }),
         h('div', { class: 'tpl-meta' }, h('b', { text: t.name }), h('span', { text: [modeName, when(t.saved)].filter(Boolean).join(' · ') })),
+        star(`t:${t.name}`, t.name),
         h('div', { class: 'tpl-acts' },
           act('↻', 'Update with the current settings', () => {
             const all = templates();
@@ -390,6 +395,7 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
             const k = all.findIndex((x) => x.name === t.name);
             all[k] = { ...all[k], name: n.slice(0, 40) };
             saveTemplates(all);
+            show.renamed(`t:${t.name}`, `t:${n.slice(0, 40)}`);
             render();
           }),
           act('⧉', 'Copy a link to this template', () => copyLink(`${location.origin}/#t=${encodeSetup(t.values)}`, 'template')),
@@ -433,13 +439,13 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
       };
 
       const starters = STARTERS.map((t) => {
-        const el = h('button', { class: `starter${sameSetup(cur, t.values) ? ' on' : ''}`, title: `Apply “${t.name}”`,
+        const el = h('div', { role: 'button', tabindex: '0', onkeydown: (e) => e.key === 'Enter' && e.target === e.currentTarget && e.currentTarget.click(), class: `starter${sameSetup(cur, t.values) ? ' on' : ''}`, title: `Apply “${t.name}”`,
           onclick: () => {
             applyTemplate(t.values);
             lastStarter = t.name;
             toast(`${t.name}. Save it under Templates to keep a copy you can change.`, { timeout: 3200 });
           } },
-        h('span', { class: 'starter-top' }, h('span', { class: 'look-dot' }), h('b', { text: t.name })),
+        h('span', { class: 'starter-top' }, h('span', { class: 'look-dot' }), h('b', { text: t.name }), star(`s:${t.id}`, t.name)),
         h('span', { class: 'starter-tag', text: t.tag }),
         h('span', { class: 'starter-desc', text: t.desc }));
         const rgb = t.values.tint === 'album' ? getAlbumTint() || [1, 0.55, 0.3] : TINTS[t.values.tint || DEFAULTS.tint]?.rgb || TINTS.p31.rgb;
@@ -448,7 +454,33 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
       });
       if (lastStarter && list.every((x) => x.name !== lastStarter)) tname.value = lastStarter;
 
+      // Templates that come on by themselves.
+      const cap = (s) => s[0].toUpperCase() + s.slice(1);
+      const picker = (item) => {
+        const has = show.pins[item.uri]?.ref || '';
+        const opt = (ref, text) => h('option', { value: ref, text, selected: ref === has });
+        const sel = h('select', { class: 'fp-select', 'aria-label': `Template for this ${item.kind}`, onchange: (e) => (pin(item, e.target.value), render()) },
+          opt('', 'None'),
+          list.length ? h('optgroup', { label: 'Your templates' }, ...list.map((t) => opt(`t:${t.name}`, t.name))) : null,
+          h('optgroup', { label: 'Starters' }, ...STARTERS.map((t) => opt(`s:${t.id}`, t.name))));
+        return h('label', { class: 'pin-row' }, h('span', {}, h('b', { text: `This ${item.kind}` }), h('i', { text: item.name })), sel);
+      };
+      const playing = music();
+      const pins = Object.entries(show.pins).reverse();
+      const pinned = pins.length ? h('details', { class: 'pin-list' }, h('summary', { text: `${pins.length} song${pins.length === 1 ? '' : 's'} and lists with a template` }),
+        ...pins.map(([uri, p]) => h('div', { class: 'pin-item' }, h('span', { text: p.name || cap(p.kind) }), h('i', { text: p.ref.startsWith('s:') ? STARTERS.find((s) => s.id === p.ref.slice(2))?.name || '' : p.ref.slice(2) }),
+          act('×', `Forget the template for ${p.name || 'this'}`, () => (pin({ uri }, ''), render()), 'danger')))) : null;
+
       return [
+        section('Auto show (T)',
+          h('div', { class: 'show-row' }, L({ key: 'autoShow', label: 'Auto show' }),
+            h('label', {}, 'Every ', h('select', { class: 'fp-select', 'aria-label': 'How long each template stays up', onchange: (e) => set('showEvery', Number(e.target.value)) },
+              ...[[15, '15 s'], [30, '30 s'], [45, '45 s'], [90, '1½ min'], [180, '3 min']].map(([v, text]) => h('option', { value: v, text, selected: v === settings.showEvery }))))),
+          tip(`Moves through your starred ★ templates on drops, big beats and new songs. ${show.stars.length} starred. Turning it off brings your own setup back.`)),
+        section('Goes with the music',
+          ...(playing.length ? playing.map(picker) : [tip('Play something, then choose a template for that song or playlist.')]),
+          pinned,
+          playing.length ? tip('It comes on whenever that plays. Your own setup returns afterwards.') : null),
         section('Templates',
           tip('A template is the whole scope setup: the mode and every control on every tab.'),
           h('div', { class: 'fp-save' }, tname, h('button', { class: 'btn sm primary', text: 'Save', onclick: saveTpl })),
@@ -543,6 +575,7 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
   });
   return {
     refreshTints: () => controls.filter((c) => c.key === 'tint').forEach((c) => c.sync()),
+    refreshMusic: () => tab === 'looks' && !root.contains(document.activeElement?.closest?.('input, select')) && render(),
     show: (id) => {
       tab = id;
       render();

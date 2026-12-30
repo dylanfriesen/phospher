@@ -381,3 +381,56 @@ test('lyrics: timing tags, offsets, breaks and the line at a moment', async () =
   await busy.load(track);
   assert.deepEqual([n, busy.state], [1, 'error']);
 });
+
+test('show: pins beat Auto show, and your own setup comes back', async () => {
+  const { Show } = await import('../web/js/show.js');
+  const store = { d: {}, getItem(k) { return this.d[k] ?? null; }, setItem(k, v) { this.d[k] = v; }, removeItem(k) { delete this.d[k]; } };
+  let screen = { id: 'mine' };
+  const s = new Show({ store, random: () => 0, snapshot: () => screen, apply: (t) => (screen = t.values.id ? t.values : { id: t.name }) });
+  s.setPin('list', 's:shockwave', 'Gym', 'playlist');
+  s.setPin('song', 's:thedrop', 'Song', 'song');
+  s.music('a', 'other', 0);
+  assert.equal(screen.id, 'mine');
+  s.music('b', 'list', 1);
+  assert.equal(screen.id, 'Shockwave');
+  screen = { id: 'tweaked' };
+  s.music('c', 'list', 2);
+  assert.equal(screen.id, 'tweaked', 'the next song of the same playlist leaves it alone');
+  s.music('song', 'list', 3);
+  assert.equal(screen.id, 'The Drop');
+  s.music('a', 'other', 4);
+  assert.equal(screen.id, 'mine');
+  // Auto show: a drop soon, a hit when it is time, and nothing while a pin is in charge or the music is stopped.
+  s.start(10);
+  const first = screen.id;
+  assert.notEqual(first, 'mine');
+  const on = { fired: true, hit: 0, playing: true };
+  s.tick(12, 40, on);
+  assert.equal(screen.id, first);
+  s.tick(25, 40, { ...on, playing: false });
+  assert.equal(screen.id, first);
+  s.tick(25, 40, on);
+  assert.notEqual(screen.id, first);
+  const second = screen.id;
+  s.tick(60, 40, { fired: false, hit: 0.9, playing: true });
+  assert.equal(screen.id, second);
+  s.tick(66, 40, { fired: false, hit: 0.9, playing: true });
+  assert.notEqual(screen.id, second);
+  s.music('song', 'list', 70);
+  s.tick(500, 40, on);
+  assert.equal(screen.id, 'The Drop');
+  s.stop();
+  assert.equal(screen.id, 'The Drop');
+  s.music('a', 'x', 501);
+  assert.equal(screen.id, 'mine');
+  // The setup to go back to survives a reload.
+  s.start(600);
+  const again = new Show({ store, random: () => 0, snapshot: () => screen, apply: (t) => (screen = t.values.id ? t.values : { id: t.name }) });
+  again.start(0);
+  again.stop();
+  assert.equal(screen.id, 'mine');
+  again.music('song', 'x', 1);
+  const third = new Show({ store, snapshot: () => screen, apply: (t) => (screen = t.values.id ? t.values : { id: t.name }) });
+  third.music('a', 'x', 2);
+  assert.equal(screen.id, 'mine');
+});

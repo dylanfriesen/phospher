@@ -1,6 +1,6 @@
 // Phosphor: wires the renderer, signal sources, Spotify and the UI together.
 
-import { settings, set, onChange, MODES, TINTS, DEFAULTS, applyLook, decodeLook, applyTemplate, decodeSetup, templates } from './settings.js';
+import { settings, set, onChange, MODES, TINTS, DEFAULTS, applyLook, decodeLook, applyTemplate, decodeSetup, templates, snapshot } from './settings.js';
 import { Renderer } from './renderer.js';
 import { SignalBuffer, AudioInput, BandDelay } from './audio.js';
 import { Demo } from './demo.js';
@@ -8,6 +8,7 @@ import { ScopeEngine, canTurn } from './scope.js';
 import { Cover } from './cover.js';
 import { loadArt, tracePath, spiralPath, textPath, lyricPath } from './trace.js';
 import { Lyrics } from './lyrics.js';
+import { Show } from './show.js';
 import * as auth from './auth.js';
 import { api, explain } from './api.js';
 import { Player } from './player.js';
@@ -275,6 +276,7 @@ function trimMap(m, cap) {
 
 function setMode(mode, how = 'user') {
   modeHow = how;
+  if (how === 'user') show.touch(nowS());
   if (how === 'user') {
     autoState.decided = true; // a manual pick is never overridden for this track
     const t = player.state.track;
@@ -407,6 +409,7 @@ player.addEventListener('track', () => {
   const t = player.state.track;
   autoOnTrack(t);
   loadLyrics();
+  followMusic();
   if (settings.mode === 'cover') showCover({ titleCard: !!t });
   else if (t) getArtPath(t.art); // warm the cache
   const art = t?.art;
@@ -640,6 +643,7 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'a' || k === 'A') openSource();
   else if (k === 's' || k === 'S') shotPending = true;
   else if (k === 'c' || k === 'C') set('coverStyle', settings.coverStyle === 'spiral' ? 'lines' : 'spiral');
+  else if (k === 't' || k === 'T') set('autoShow', !settings.autoShow);
   else if (k === 'y' || k === 'Y') cycleLyrics();
   else if (k === 'r') setRun(run === 'stop' ? 'run' : 'stop');
   else if (k === 'R') setRun('single');
@@ -942,6 +946,7 @@ function loop(now) {
   const bands = bandDelay.next(source === 'demo' && !audio.active ? demo.bands : audio.update(dt, settings.hitSense), t, settings.delay);
 
   const results = engine.frame(dt, settings, cover, bands, t, plan.map((p, i) => ({ mode: p.mode, divs: rects[i].div[0] })));
+  show.tick(t, settings.showEvery, { fired: engine.drop.fired, hit: bands.hit, playing: engine.levels.live || source === 'demo' });
   // Drop (Polar): calm parts are dimmer with long, smoky trails; a drop is bright, crisp and changes colour.
   const D = settings.mode === 'polar' ? settings.drop : 0, wild = D * engine.drop.level;
   const persistence = lerp(settings.persistence, Math.max(settings.persistence, 0.8), D - wild);
@@ -1011,6 +1016,51 @@ function loop(now) {
   }
   hud(now);
 }
+
+// ---------------------------------------------------------------------------
+// Templates that go with the music
+
+const show = new Show({
+  snapshot,
+  apply: (t, why) => {
+    applyTemplate(t.values);
+    autoState.decided = true; // this choice wins over Auto mode's
+    if (t.name) showValue(t.name);
+    else if (why === 'back') showValue('Your setup');
+  },
+});
+let musicKey = '';
+function followMusic() {
+  const s = player.state;
+  if (!s.track) return; // between songs, or not connected yet
+  const key = `${s.track.uri}|${s.contextUri}`;
+  if (key === musicKey) return;
+  musicKey = key;
+  show.music(s.track.uri, s.contextUri, nowS());
+  knobs?.refreshMusic();
+}
+player.addEventListener('state', followMusic);
+
+/** What is playing that a template can be tied to. */
+function pinnable() {
+  const { track: t, contextUri: c } = player.state, out = [];
+  if (!t) return out;
+  out.push({ uri: t.uri, name: t.name, kind: 'song' });
+  const kind = c?.match(/^spotify:(playlist|album|artist):/)?.[1];
+  if (kind) out.push({ uri: c, kind, name: kind === 'album' ? t.album : library?.playlists.find((p) => p.uri === c)?.name || show.pins[c]?.name || '' });
+  else if (c?.endsWith(':collection')) out.push({ uri: c, kind: 'playlist', name: 'Liked Songs' });
+  return out;
+}
+function pin(item, ref) {
+  show.setPin(item.uri, ref, item.name, item.kind);
+  if (player.state.track) show.music(player.state.track.uri, player.state.contextUri, nowS());
+}
+onChange((key) => {
+  if (key !== 'autoShow') return;
+  if (settings.autoShow) show.start(nowS());
+  else show.stop();
+  showValue(settings.autoShow ? 'Auto show on' : 'Auto show off');
+});
 
 // ---------------------------------------------------------------------------
 // Lyrics: a line under the scope, or words drawn by the beam
@@ -1112,7 +1162,8 @@ function applySharedLink() {
 
 async function boot() {
   hydrateIcons();
-  knobs = buildKnobs($('#knobs-body'), { getAlbumTint: () => albumTint, sampleRate: () => buf.sampleRate, onResetView: resetView });
+  knobs = buildKnobs($('#knobs-body'), { getAlbumTint: () => albumTint, sampleRate: () => buf.sampleRate, onResetView: resetView, show, music: pinnable, pin });
+  if (settings.autoShow) show.start(nowS());
   applyFilters();
   body.classList.toggle('no-readout', !settings.readout);
   applySharedLink();
@@ -1141,6 +1192,6 @@ async function boot() {
 
 // Test hook for headless verification: /?debug exposes internals.
 if (new URLSearchParams(location.search).has('debug'))
-  window.__phosphor = { settings, set, setMode, autoOnTrack, lyrics, lyricPath, get autoState() { return autoState; }, prefs, audio, player, cover, engine, buf, getArtPath, textPath, player, showArt: async (url) => cover.show(await getArtPath(url), nowS()) };
+  window.__phosphor = { settings, set, setMode, autoOnTrack, lyrics, show, lyricPath, get autoState() { return autoState; }, prefs, audio, player, cover, engine, buf, getArtPath, textPath, player, showArt: async (url) => cover.show(await getArtPath(url), nowS()) };
 
 boot();

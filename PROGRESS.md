@@ -117,3 +117,7 @@ The page had the same fault: Spotify's response didn't list Retry-After as reada
 ## 2026-12-30: Lyrics
 
 Off by default. **Y** or the button beside the device cycles off, below the scope, and drawn by the beam. `lyrics.js` looks a song up once on lrclib.net (exact match first, then a search limited to recordings within 3 s of the same length) and remembers 80 songs, including ones it did not have. LRCLIB sees title, artist, album, length, IP address and the page's origin. The CSP allows it in `server/Caddyfile`, so the container needs a restart when deploying this.
+
+## 2026-12-30: Auto show and templates for songs and playlists
+
+Both live in `show.js` and the Saved tab. **Auto show (T)** moves through the starred templates on a drop, a strong hit once the time is up, or a new song. A template can be tied to the playing song, playlist or album; a song's choice beats its playlist's, and both beat Auto show. The setup you had before is kept (also over a reload) and comes back afterwards.

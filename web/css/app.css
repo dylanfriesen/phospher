@@ -826,3 +826,22 @@ body.immersive .lyrics, body.idle .lyrics { bottom: 26px; }
   body.knobs-open:not(.immersive) .lyrics { right: 334px; }
 }
 @media (max-width: 899px) { body:not(.immersive) .lyrics { bottom: 156px; } }
+
+/* auto show and templates that go with the music */
+.tpl-act.star { color: var(--faint); font-size: 14px; flex: none; }
+.tpl-act.star.on { color: var(--phos); text-shadow: 0 0 8px color-mix(in srgb, var(--phos) 60%, transparent); }
+.starter { cursor: pointer; }
+.starter-top .star { margin: -6px -6px -6px auto; }
+.show-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--dim); }
+.fp-select {
+  height: 32px; padding: 0 8px; border-radius: 8px; max-width: 142px;
+  background: #0a100d; border: 1px solid var(--line-2); color: var(--text); font-size: 12.5px;
+}
+.pin-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.pin-row span { min-width: 0; display: grid; }
+.pin-row b { font-weight: 600; font-size: 12.5px; }
+.pin-row i, .pin-item i { font-style: normal; font-size: 11.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pin-list { margin: 6px 0 10px; font-size: 12px; color: var(--dim); }
+.pin-list summary { cursor: pointer; }
+.pin-item { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 8px; padding: 3px 0; color: var(--text); }
+.pin-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

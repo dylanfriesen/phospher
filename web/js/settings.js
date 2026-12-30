@@ -65,6 +65,8 @@ export const DEFAULTS = Object.freeze({
   tunRings: 14,
   tunTwist: 0.62, // 0.5 = straight, either side turns that way
   detail: 0.55,
+  autoShow: false, // move through the starred templates
+  showEvery: 45, // seconds before Auto show looks for a good moment to change
   // lyrics (from lrclib.net, only when on)
   lyrics: 'off', // off | line (under the scope) | beam (drawn on it)
   lyricShift: 0, // seconds; positive shows each line earlier
@@ -101,7 +103,7 @@ export const TINTS = {
 // and some values (symmetry above all) decide how much work every frame does.
 export const RANGES = {
   intensity: [0.2, 3], persistence: [0, 1], beam: [0.6, 4], bloom: [0, 2.5], graticule: [0, 1],
-  velocity: [0, 1], afterglow: [0, 1], gain: [0.25, 4], delay: [0, 500], lyricShift: [-5, 5], ch1Gain: [0.1, 10], ch2Gain: [0.1, 10],
+  velocity: [0, 1], afterglow: [0, 1], gain: [0.25, 4], delay: [0, 500], showEvery: [10, 300], lyricShift: [-5, 5], ch1Gain: [0.1, 10], ch2Gain: [0.1, 10],
   ch1Pos: [-1, 1], ch2Pos: [-1, 1], lowpass: [0, 20000], rotation: [-180, 180], spin: [-1, 1], zoom: [0.25, 4],
   trigLevel: [-1, 1], hPos: [-1, 1], tau: [1, 480], timeDiv: [0.05, 20], symmetry: [1, 8], speed: [0, 1],
   echo: [0, 1], reach: [0, 1], hitSense: [0, 1], drop: [0, 1], detail: [0.1, 1], specBars: [12, 128], specFall: [0, 1], tunSpeed: [0, 1], tunRings: [6, 40], tunTwist: [0, 1], wobble: [0, 1], pulse: [0, 1],
@@ -219,7 +221,7 @@ export function decodeLook(str) {
 // ---- templates: a whole scope setup (mode and every control) ----------------------------
 
 /** Settings that describe this screen or how you like to work, not a scope setup: never in a template. */
-const NOT_IN_TEMPLATE = ['autoPick', 'ultraLayout', 'speed', 'delay', 'lyrics', 'lyricShift'];
+const NOT_IN_TEMPLATE = ['autoPick', 'ultraLayout', 'speed', 'delay', 'lyrics', 'lyricShift', 'autoShow', 'showEvery'];
 export const TEMPLATE_KEYS = Object.keys(DEFAULTS).filter((k) => !NOT_IN_TEMPLATE.includes(k));
 
 export function snapshot() {
