@@ -11,7 +11,9 @@ glow, persistence, a graticule and CRT curvature.
   audio-analysis endpoints return 403 for apps created after November 2024
   (checked 2026-12-29). So the page captures audio itself, with
   `getDisplayMedia` on its own tab, another tab or the whole screen, or with
-  `getUserMedia` on a loopback or line-in device. An AudioWorklet
+  `getUserMedia` on a loopback or line-in device. On Windows the small helper in
+  `helper/windows` can hand over what Chrome or the Spotify app plays, with no share
+  dialog. An AudioWorklet
   (`web/js/tap-worklet.js`) streams every stereo sample into a ring buffer
   (`audio.js`). Nothing leaves the browser.
 - **Spotify:** PKCE login in the browser (`auth.js`), using only the public
@@ -26,6 +28,8 @@ glow, persistence, a graticule and CRT curvature.
     shapes even from mono
   - **Sweep:** a triggered waveform, with optional dual trace
   - **Polar:** the waveform wrapped around a circle, with symmetry
+  - **Spectrum:** bass to treble as bars, a line or a ring (`spectrum.js`)
+  - **Tunnel:** the waveform as rings flying towards you (`tunnel.js`)
   - **Cover:** the album art drawn by the beam, with audio wobble and a beat
     pulse
 - **Tracing** (`trace.js`): Canny-style edges, chained into strokes,
@@ -35,6 +39,20 @@ glow, persistence, a graticule and CRT curvature.
 - **Renderer** (`renderer.js`): WebGL2. Each segment is an analytically
   integrated Gaussian line, so a fast beam is dim and a slow one burns bright.
   Then come a decay pass, two-level bloom and a tonemap.
+
+## Extras
+
+- **Lyrics (Y)** below the scope or drawn by the beam, from lrclib.net. Off by default;
+  when on, LRCLIB sees which songs are looked up.
+- **Auto show (T)** moves through starred templates on drops, big beats and new songs. A
+  template can also be tied to a song, playlist or album.
+- **Clips (V)** save the last 15 seconds as an MP4. Everything stays on the computer.
+- **Phone remote** pairs by QR code. **Account** (optional) carries templates and dials
+  between devices. Both need the `accounts` container and are only offered on the private
+  address; see the notes in `compose.yaml` and `server/Caddyfile`.
+- **Windows helper:** `powershell -ExecutionPolicy Bypass -File helper/windows/install.ps1`
+  builds it, starts it and adds it to sign-in. `-Remove` takes it off again. Add your own
+  page's address to `Allowed` in `PhosphorHear.cs` if you host Phosphor elsewhere.
 
 ## Running it
 

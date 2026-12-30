@@ -258,6 +258,10 @@ export const STARTERS = [
     values: { mode: 'polar', symmetry: 6, timeDiv: 1.2, echo: 0.4, echoMode: 'hits', hitSense: 0.45, tint: 'p7', persistence: 0.72, bloom: 1.2, intensity: 1.1, afterglow: 0.2, gratStyle: 'off' },
   },
   {
+    id: 'nocturne', name: 'Nocturne', tag: 'Polar · piano, ambient', desc: 'A slow, soft ring. Each new note sends out one wide ripple that drifts away.',
+    values: { mode: 'polar', symmetry: 2, timeDiv: 1.8, echo: 0.8, reach: 0.75, echoMode: 'hits', hitSense: 0.75, tint: 'album', persistence: 0.86, bloom: 1.5, intensity: 0.95, afterglow: 0.35, beam: 1.4, lowpass: 2500, gratStyle: 'off' },
+  },
+  {
     id: 'oscmusic', name: 'Oscilloscope Music', tag: 'XY · crisp', desc: 'A sharp beam and fast phosphor for music that draws pictures.',
     values: { mode: 'xy', tint: 'p31', persistence: 0.28, bloom: 0.35, beam: 0.85, smooth: 8, intensity: 1.15, velocity: 1, curve: false, gratStyle: 'frame', graticule: 0.55 },
   },
