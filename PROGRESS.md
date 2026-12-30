@@ -121,3 +121,7 @@ Off by default. **Y** or the button beside the device cycles off, below the scop
 ## 2026-12-30: Auto show and templates for songs and playlists
 
 Both live in `show.js` and the Saved tab. **Auto show (T)** moves through the starred templates on a drop, a strong hit once the time is up, or a new song. A template can be tied to the playing song, playlist or album; a song's choice beats its playlist's, and both beat Auto show. The setup you had before is kept (also over a reload) and comes back afterwards.
+
+## 2026-12-30: No more echoes on held notes
+
+Hits came from spectral flux on the analyser's dB bytes, where a shimmer (piano strings beating, vibrato) looks like an onset. A hit now also needs new energy: amplitude above each pitch's own peak over the last 20 analyser frames, or a strong jump after the sound died away (fast drums). Synthetic checks at 60, 120 and 180 Hz: a piano ballad went from about 85 false hits in 30 s to 0 or 1 with every chord caught, vibrato strings from over 100 to 0, and drums in noise from 47 of 56 (20 false) to 56 of 56 (none).

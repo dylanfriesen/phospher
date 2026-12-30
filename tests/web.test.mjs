@@ -434,3 +434,36 @@ test('show: pins beat Auto show, and your own setup comes back', async () => {
   third.music('a', 'x', 2);
   assert.equal(screen.id, 'mine');
 });
+
+test('hits: drums fire, held notes that shimmer do not', async () => {
+  const { AudioInput } = await import('../web/js/audio.js');
+  const realNow = performance.now, N = 2048, SR = 48000;
+  let now = 0;
+  performance.now = () => now * 1000;
+  try {
+    // The analyser's bytes for a few pitches, each with an amplitude that follows `level(k, t)`.
+    const run = (level) => {
+      const a = new AudioInput(new SignalBuffer());
+      a.ctx = { sampleRate: SR };
+      a.freq = new Uint8Array(N / 2);
+      a.nodes = { an: { fftSize: N, getByteFrequencyData(f) {
+        f.fill(20);
+        for (let k = 2; k < 40; k++) f[k] = Math.max(20, Math.min(255, (255 / 70) * (20 * Math.log10(level(k, now) + 1e-9) + 100)));
+      } } };
+      let hits = 0;
+      for (let i = 0; i < 60 * 12; i++) {
+        now = i / 60;
+        if (a.update(1 / 60, 0.5).hit > 0 && now > 2) hits++;
+      }
+      return hits;
+    };
+    const kick = (gap) => (k, t) => (k < 9 ? 0.2 : 0.004) * Math.exp(-(t % gap) * 14) + 0.0005;
+    assert.ok(Math.abs(run(kick(0.5)) - 20) <= 1);
+    assert.ok(Math.abs(run(kick(0.2)) - 50) <= 2, 'fast drums');
+    // Piano strings beating: every partial fades in and out at its own slow pace.
+    const held = (k, t) => (0.05 / k) * (0.12 + Math.abs(Math.sin(t * (0.6 + 0.37 * (k % 7)) + k * 1.7)));
+    assert.ok(run(held) <= 1, `a held chord fired ${run(held)} hits`);
+  } finally {
+    performance.now = realNow;
+  }
+});

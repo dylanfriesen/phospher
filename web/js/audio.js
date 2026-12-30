@@ -113,6 +113,10 @@ export class BandDelay {
   }
 }
 
+/** The analyser's bytes (-100..-30 dB) back to amplitudes. */
+const AMP = Float32Array.from({ length: 256 }, (_, i) => (i ? 10 ** ((i * 70) / 255 / 20) : 0));
+const FRESH = 0.14, SURGE = 0.5;
+
 export class AudioInput extends EventTarget {
   constructor(buffer) {
     super();
@@ -275,6 +279,40 @@ export class AudioInput extends EventTarget {
   }
 
   /**
+   * How much of the sound right now is new: `fresh` 0 = it was all there in the last quarter second,
+   * 1 = all new. `back`: how much of it came back after dying away.
+   * Held notes shimmer (piano strings beat, singers and strings have vibrato), and on a dB scale each
+   * shimmer looks like an onset. Compared by amplitude with each pitch's own recent peak, it is not.
+   */
+  freshness(binHz) {
+    const n = Math.min(this.freq.length, Math.ceil(6000 / binHz)), LONG = 20, SKIP = 3;
+    if (this.past?.[0]?.length !== n) {
+      this.past = Array.from({ length: LONG }, () => new Float32Array(n));
+      this.pastAt = 0;
+    }
+    const cur = this.past[this.pastAt % LONG];
+    for (let i = 0; i < n; i++) cur[i] = AMP[this.freq[i]];
+    let total = 0, fresh = 0;
+    for (let i = Math.max(1, Math.floor(30 / binHz)); i < n; i++) {
+      let peak = 0;
+      // The last few frames are left out: they already hold the start of this very onset.
+      for (let k = SKIP; k < LONG; k++) {
+        const v = this.past[(this.pastAt - k + LONG * 2) % LONG][i];
+        if (v > peak) peak = v;
+      }
+      total += cur[i];
+      if (cur[i] > peak) fresh += cur[i] - peak;
+    }
+    // Fast drums come back before their own peak is forgotten, but they die away in between; held notes don't.
+    let dip = total;
+    this.totals ??= new Float32Array(LONG);
+    for (let k = 1; k < 13; k++) dip = Math.min(dip, this.totals[(this.pastAt - k + LONG) % LONG]);
+    this.totals[this.pastAt] = total;
+    this.pastAt = (this.pastAt + 1) % LONG;
+    return total > 0 ? { fresh: fresh / total, back: 1 - dip / total } : { fresh: 0, back: 0 };
+  }
+
+  /**
    * Low-band energy, a beat impulse (album-art pulse) and `hit`: the strength (0..1) of a
    * sudden onset this frame, from spectral flux, i.e. how much the kick and snare bands
    * jumped since the last frame, against a running average. `sense` 0..1 lowers the bar.
@@ -324,11 +362,20 @@ export class AudioInput extends EventTarget {
     for (let i = s0; i <= s1; i++) snare += Math.max(0, f[i] - prev[i]);
     flux += (0.5 * snare) / ((s1 - s0 + 1) * 255);
     prev.set(f);
+    // Coming back after a dip only counts for a strong jump: drums make one, a deep shimmer doesn't.
+    this.fluxPeak = Math.max(flux, (this.fluxPeak || 0) * Math.exp(-step * 25));
+    const { fresh, back } = this.freshness(binHz);
     const avg = (this.fluxAvg ??= flux);
     const ratio = flux / Math.max(avg, 0.004);
     const bar = 2.6 - 1.4 * sense; // how far above normal a hit has to jump
-    if (ratio > bar && flux > 0.012 + 0.02 * (1 - sense) && now - (this.lastHit || 0) > 120) {
-      b.hit = Math.min(1, (ratio - bar) / 3 + 0.35);
+    if (ratio > bar && flux > 0.012 + 0.02 * (1 - sense)) {
+      const power = Math.min(1, (ratio - bar) / 3 + 0.35);
+      // The analyser's window slides into a new sound, so its energy can take a frame or two to show.
+      this.maybe = { at: now, power: now - (this.maybe?.at ?? -1e9) < 45 ? Math.max(power, this.maybe.power) : power };
+    }
+    if (this.maybe && now - this.maybe.at < 45 && (fresh > FRESH || (back > SURGE && this.fluxPeak > 0.06)) && now - (this.lastHit || 0) > 120) {
+      b.hit = this.maybe.power;
+      this.maybe = null;
       this.lastHit = now;
     }
     this.fluxAvg = avg + (flux - avg) * Math.min(1, step * 2.5);
