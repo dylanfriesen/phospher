@@ -129,3 +129,10 @@ Hits came from spectral flux on the analyser's dB bytes, where a shimmer (piano 
 ## 2026-12-30: Clips
 
 **V** or the camera button saves the last 15 s as an MP4 (1080p60, H.264 and AAC, under 10 MB, portrait on a portrait screen). `clip.js` encodes all the time with WebCodecs and keeps the last 16 s in memory; `mp4.js` writes the file. The song title, artist and the line of lyrics are drawn in. It can be switched off on the Display tab.
+
+## 2026-12-30: Optional account and phone remote
+
+`server/accounts/server.mjs` (no dependencies, container `phosphor-accounts`) does both. **Only the private Tailscale address gets it**: Caddy's port 8081 has `/api`, and the public edge still uses 8080, the page alone, where the buttons stay hidden. To offer accounts publicly, point the edge at 8081 and add a rate limit there first.
+
+- **Account:** scrypt passwords, hashed session tokens, guesses slowed per name, one JSON file per person in `data/users` (git-ignored). Carries templates, looks, stars, pins and dial settings; per-screen things (Delay, ultrawide layout, clips) stay put. Changes on two devices are merged; dials only change on sign-in, reload or Sync now. No email, so a forgotten password is reset with `docker exec phosphor-accounts node /app/server.mjs reset NAME` and a container restart.
+- **Phone remote:** the screen makes a random key and shows it as a QR code (`qr.js`). Screen and phones each hold an event stream; the server passes messages between holders of the same key and stores nothing. The screen checks every command.

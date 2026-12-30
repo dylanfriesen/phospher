@@ -9,6 +9,10 @@ import { Cover } from './cover.js';
 import { loadArt, tracePath, spiralPath, textPath, lyricPath } from './trace.js';
 import { Lyrics } from './lyrics.js';
 import { Show } from './show.js';
+import { Account } from './account.js';
+import { accountPage } from './account-ui.js';
+import { RemoteHost } from './remote-host.js';
+import { qr } from './qr.js';
 import { ClipRecorder, clipsSupported } from './clip.js';
 import * as auth from './auth.js';
 import { api, explain } from './api.js';
@@ -618,7 +622,7 @@ document.addEventListener('keydown', (e) => {
   const slider = e.target.matches?.('input[type="range"]');
   if (slider ? /^(Arrow|Page|Home|End)/.test(k) : e.target.closest?.('input, textarea, select, [contenteditable]') && k !== 'Escape') return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if ($('#source-dialog').open) return; // the dialog has the keyboard, including its own Escape
+  if (document.querySelector('dialog[open]')) return; // the dialog has the keyboard, including its own Escape
   // Space presses a button reached with Tab. After a mouse click it still means play / pause.
   if (k === ' ' && tabbed && e.target.matches?.('button')) return;
   // Shift+1..9: apply saved template 1..9 (by key position, so it works on any keyboard layout).
@@ -1066,6 +1070,63 @@ onChange((key) => {
 });
 
 // ---------------------------------------------------------------------------
+// Optional account: templates and settings on every device
+
+const account = new Account({
+  setup: () => ({ ...settings, ...show.base }), // your own setup, not the one Auto show has up
+  apply: (s) => {
+    if (show.base) {
+      show.base = { ...show.base, ...Object.fromEntries(Object.entries(s).filter(([k]) => k in show.base)) };
+      for (const k of Object.keys(s)) if (!(k in show.base)) set(k, s[k]);
+    } else for (const k of Object.keys(s)) if (k !== 'mode') set(k, s[k]);
+    if (!show.base && s.mode) set('mode', s.mode);
+  },
+  changed: (key) => {
+    if (key === 'pins' || key === 'stars') show.reload();
+    knobs?.refreshMusic();
+  },
+});
+for (const d of document.querySelectorAll('dialog.sheet')) {
+  d.addEventListener('click', (e) => (e.target === d || e.target.closest('[data-close]')) && d.close());
+}
+$('#btn-account').addEventListener('click', () => {
+  accountPage($('#account-body'), account);
+  $('#account-dialog').showModal();
+});
+account.addEventListener('change', () => $('#btn-account').classList.toggle('on', !!account.me));
+account.probe().then((ok) => {
+  $('#btn-account').hidden = !ok;
+  $('#btn-account').classList.toggle('on', !!account.me);
+  $('#btn-remote').hidden = !ok;
+  if (!ok) return;
+  account.start();
+  remote.resume();
+});
+
+// ---------------------------------------------------------------------------
+// Phone remote
+
+const remote = new RemoteHost({ player, tint: currentTint, playlists: () => (library ? library.playlists : null) });
+remote.addEventListener('set', ({ detail: { key, value } }) => (key === 'mode' ? setMode(value) : set(key, value)));
+remote.addEventListener('change', () => {
+  $('#btn-remote').classList.toggle('on', remote.phones > 0);
+  $('#remote-state').textContent = remote.phones ? `${remote.phones} phone${remote.phones === 1 ? '' : 's'} connected.` : 'No phone connected yet.';
+});
+function drawRemote(fresh) {
+  remote.open(fresh);
+  const m = qr(remote.link), n = m.length + 8;
+  const d = m.flatMap((row, r) => row.map((on, c) => (on ? `M${c + 4} ${r + 4}h1v1h-1z` : ''))).join('');
+  $('#qr').innerHTML = `<svg viewBox="0 0 ${n} ${n}" role="img" aria-label="QR code for the remote" shape-rendering="crispEdges"><rect width="${n}" height="${n}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`; // only numbers go in
+  remote.dispatchEvent(new Event('change'));
+}
+$('#btn-remote').addEventListener('click', () => {
+  drawRemote(false);
+  $('#remote-dialog').showModal();
+});
+$('#remote-new').addEventListener('click', () => drawRemote(true));
+$('#remote-copy').addEventListener('click', () => navigator.clipboard.writeText(remote.link).then(() => toast('Link copied. Anyone who has it can control this screen.', { timeout: 3500 }), () => toast('Could not copy the link.')));
+
+// ---------------------------------------------------------------------------
 // Clips: the last 15 seconds, always ready to save
 
 const clip = new ClipRecorder();
@@ -1246,6 +1307,6 @@ async function boot() {
 
 // Test hook for headless verification: /?debug exposes internals.
 if (new URLSearchParams(location.search).has('debug'))
-  window.__phosphor = { settings, set, setMode, autoOnTrack, clip, lyrics, show, lyricPath, get autoState() { return autoState; }, prefs, audio, player, cover, engine, buf, getArtPath, textPath, player, showArt: async (url) => cover.show(await getArtPath(url), nowS()) };
+  window.__phosphor = { settings, set, setMode, autoOnTrack, account, remote, clip, lyrics, show, lyricPath, get autoState() { return autoState; }, prefs, audio, player, cover, engine, buf, getArtPath, textPath, player, showArt: async (url) => cover.show(await getArtPath(url), nowS()) };
 
 boot();

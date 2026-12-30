@@ -1,0 +1,40 @@
+/* The phone remote */
+html, body.remote { height: auto; min-height: 100%; overflow: auto; }
+body.remote { max-width: 520px; margin: 0 auto; padding: 0 16px calc(24px + env(safe-area-inset-bottom)); touch-action: manipulation; }
+.r-head { display: flex; align-items: center; gap: 10px; padding: calc(14px + env(safe-area-inset-top)) 2px 14px; font: 600 12px/1 var(--mono); letter-spacing: 0.3em; color: var(--phos); }
+.r-head span:last-child { margin-left: auto; letter-spacing: 0.02em; color: var(--dim); font-weight: 500; }
+.r-head .led.on { background: var(--phos); box-shadow: 0 0 8px var(--phos); }
+.r-now { display: flex; align-items: center; gap: 14px; min-height: 76px; }
+.r-now img { width: 76px; height: 76px; border-radius: 12px; object-fit: cover; }
+.r-now > div { min-width: 0; }
+.r-title { font-size: 18px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.r-artist { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.r-buttons { display: flex; justify-content: center; align-items: center; gap: 30px; padding: 16px 0 10px; }
+.r-buttons .icon-btn { width: 56px; height: 56px; color: var(--text); }
+.r-buttons .icon-btn .ic { width: 30px; height: 30px; }
+.r-buttons .play-btn { width: 68px; height: 68px; }
+.r-slide { display: grid; grid-template-columns: 92px 1fr 52px; align-items: center; gap: 12px; min-height: 48px; font-size: 14px; }
+.r-slide > span { color: var(--dim); }
+.r-slide input { width: 100%; height: 40px; accent-color: var(--phos); }
+.r-slide output { text-align: right; font: 500 12px/1 var(--mono); }
+.r-tabs, .r-modes { display: flex; gap: 6px; margin: 12px 0 14px; overflow-x: auto; scrollbar-width: none; }
+.r-tabs { position: sticky; top: 0; z-index: 2; padding: 8px 0; background: var(--bg); }
+.r-tabs button { flex: 1; }
+.r-tabs button, .r-modes button, .r-grid button { min-height: 46px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--raise); font-weight: 600; font-size: 14px; white-space: nowrap; }
+.r-tabs button[aria-selected='true'], .r-modes button.on { background: var(--phos); color: #04100a; border-color: transparent; }
+.r-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.r-grid button { min-height: 56px; overflow: hidden; text-overflow: ellipsis; }
+.r-grid button.on { border-color: var(--phos); color: var(--phos); }
+.r-toggles { display: flex; gap: 8px; margin-top: 12px; }
+.r-toggles button { flex: 1; min-height: 46px; border-radius: 12px; border: 1px solid var(--line-2); font-weight: 600; }
+.r-toggles button.on { color: var(--phos); border-color: var(--phos); }
+.r-search input { width: 100%; height: 48px; padding: 0 16px; border-radius: 14px; font-size: 16px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line-2); color: var(--text); outline: 0; user-select: text; }
+#r-results { margin-top: 10px; }
+.r-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; text-align: left; border-bottom: 1px solid var(--line); }
+.r-row img, .r-row .ph { width: 44px; height: 44px; border-radius: 7px; object-fit: cover; background: var(--raise-2); flex: none; }
+.r-row div { min-width: 0; }
+.r-row b, .r-row span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.r-row b { font-weight: 600; }
+.r-row span, .r-note { color: var(--dim); font-size: 13px; }
+.r-note { padding: 14px 2px; }
+.r-gone { text-align: center; color: var(--dim); padding: 60px 20px; font-size: 16px; line-height: 1.5; }

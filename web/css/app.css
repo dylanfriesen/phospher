@@ -560,7 +560,7 @@ button.source-opt:hover { background: var(--raise-2); border-color: var(--line-2
 }
 @media (max-width: 560px) {
   .brand-mark { display: none; }
-  .top-actions .guest-only { display: none; }
+  .top-actions .guest-only, #btn-clip, #btn-full { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
@@ -793,15 +793,19 @@ body.panning #scope { cursor: grabbing; }
 .starter-desc { font-size: 11.5px; line-height: 1.35; color: var(--dim); }
 
 /* seven modes: tighten the top bar as the window narrows, then let the tabs scroll */
-@media (max-width: 1380px) and (min-width: 900px) {
+@media (max-width: 1540px) and (min-width: 900px) {
   .brand-word { display: none; }
   .topbar { grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; }
   .modes { justify-self: center; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .modes button { padding: 0 11px; letter-spacing: 0.07em; flex: none; }
 }
-@media (max-width: 1180px) and (min-width: 900px) {
-  .runbar .single, #btn-shot { display: none; }
+@media (max-width: 1300px) and (min-width: 900px) {
+  .runbar .single, #btn-shot, #btn-hide { display: none; }
   .top-actions .pill { max-width: 150px; }
+  .icon-btn { width: 34px; }
+}
+@media (max-width: 1080px) and (min-width: 900px) {
+  .runbar { display: none; }
 }
 
 /* lyrics */
@@ -845,3 +849,31 @@ body.immersive .lyrics, body.idle .lyrics { bottom: 26px; }
 .pin-list summary { cursor: pointer; }
 .pin-item { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 8px; padding: 3px 0; color: var(--text); }
 .pin-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* account sheet */
+dialog.sheet.narrow { width: min(420px, calc(100vw - 24px)); }
+.account-body { padding-bottom: 20px; }
+.account-body .pad, .sheet > .pad { margin: 10px 22px 0; }
+.account-tabs { margin: 0 22px; }
+.account-tabs button { flex: 1; }
+.account-form { display: grid; gap: 12px; padding: 16px 22px 0; }
+.account-form .btn { margin-top: 2px; }
+.account-form .btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); background: transparent; }
+.field { display: grid; gap: 5px; font-size: 12px; color: var(--dim); }
+.field input {
+  height: 40px; padding: 0 12px; border-radius: 10px; font-size: 15px; user-select: text;
+  background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line-2); color: var(--text); outline: 0;
+}
+.field input:focus { border-color: color-mix(in srgb, var(--phos) 60%, transparent); }
+.form-err { margin: 0; color: var(--danger); font-size: 13px; }
+.form-err:empty { display: none; }
+.account-who { display: grid; gap: 3px; padding: 14px 22px 0; }
+.account-who b { font-size: 17px; }
+.account-who span { color: var(--dim); font-size: 13px; }
+.account-acts { display: flex; flex-wrap: wrap; gap: 8px; padding: 16px 22px 10px; }
+.account-more { margin: 0 22px; padding: 11px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.account-more summary { cursor: pointer; color: var(--dim); }
+.account-more .account-form, .account-more .pad { padding-left: 0; padding-right: 0; margin-left: 0; margin-right: 0; }
+
+.qr { margin: 4px auto 0; width: min(260px, 70vw); border-radius: 14px; overflow: hidden; }
+.qr svg { display: block; width: 100%; }

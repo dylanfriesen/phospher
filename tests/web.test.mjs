@@ -514,3 +514,13 @@ test('clips: start on a key frame after any gap, with sound only when it is unbr
   assert.equal(b.tracks, 1);
   assert.equal(cutClip({ video: [], audio, ...opts }), null);
 });
+
+test('QR code: the shape of a known-good one', async () => {
+  const { qr } = await import('../web/js/qr.js');
+  for (const [len, size] of [[10, 21], [32, 25], [53, 29], [78, 33], [106, 37]]) {
+    const m = qr('x'.repeat(len));
+    assert.equal(m.length, size);
+    assert.ok(m.every((r) => r.length === size && r.every((v) => typeof v === 'boolean')));
+  }
+  assert.throws(() => qr('x'.repeat(107)));
+});

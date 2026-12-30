@@ -46,6 +46,8 @@
     <button class="icon-btn hide-sm" id="btn-shot" data-icon="camera" title="Screenshot (S)" aria-label="Save screenshot"></button>
     <button class="icon-btn" id="btn-clip" data-icon="clip" title="Save the last 15 seconds as a video (V)" aria-label="Save the last 15 seconds as a video"></button>
     <button class="icon-btn hide-sm" id="btn-hide" data-icon="hide" title="Hide interface (H)" aria-label="Hide interface"></button>
+    <button class="icon-btn hide-sm" id="btn-remote" data-icon="phone" title="Phone remote" aria-label="Phone remote" hidden></button>
+    <button class="icon-btn" id="btn-account" data-icon="user" title="Account (optional)" aria-label="Account" hidden></button>
     <button class="icon-btn" id="btn-full" data-icon="expand" title="Fullscreen (F)" aria-label="Fullscreen"></button>
   </div>
 </header>
@@ -149,6 +151,28 @@
     <p class="fine" id="source-note"></p>
     <button class="btn ghost sm" data-source="off">Turn off</button>
   </footer>
+</dialog>
+
+<dialog id="remote-dialog" class="sheet narrow" aria-labelledby="remote-title">
+  <header class="sheet-head">
+    <h2 id="remote-title">Phone remote</h2>
+    <button class="icon-btn sm" data-close data-icon="close" aria-label="Close"></button>
+  </header>
+  <p class="sheet-intro">Scan this with your phone's camera to change songs, templates and dials from there. The phone needs Tailscale switched on.</p>
+  <div class="qr" id="qr"></div>
+  <p class="fine pad" id="remote-state" aria-live="polite"></p>
+  <div class="account-acts">
+    <button class="btn sm" id="remote-copy">Copy link</button>
+    <button class="btn ghost sm" id="remote-new" title="Phones that used the old code are disconnected">New code</button>
+  </div>
+</dialog>
+
+<dialog id="account-dialog" class="sheet narrow" aria-labelledby="account-title">
+  <header class="sheet-head">
+    <h2 id="account-title">Account</h2>
+    <button class="icon-btn sm" data-close data-icon="close" aria-label="Close"></button>
+  </header>
+  <div id="account-body" class="account-body"></div>
 </dialog>
 
 <div class="help" id="help" hidden>

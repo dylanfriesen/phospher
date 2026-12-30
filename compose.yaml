@@ -19,11 +19,29 @@ services:
     ports:
       # Loopback only. For local testing from another machine use an SSH
       # tunnel: ssh -L 8000:127.0.0.1:8462 kanto  ->  http://127.0.0.1:8000
-      - "127.0.0.1:8462:8080"
+      # 8081 is the page plus /api (accounts, phone remote). The public edge uses 8080: the page alone.
+      - "127.0.0.1:8462:8081"
     networks:
       default:
       web:
         aliases: [phosphor]
+
+  # Optional accounts and the phone remote's relay. Not on the "web" network, so the public edge can't reach it.
+  accounts:
+    image: node:22-alpine
+    container_name: phosphor-accounts
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    environment:
+      DATA_DIR: /data
+    command: [node, /app/server.mjs]
+    volumes:
+      - ./server/accounts:/app:ro
+      - ./data:/data
 
 networks:
   web:

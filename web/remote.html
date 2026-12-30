@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Phosphor remote</title>
+<meta name="theme-color" content="#020403">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/css/app.css">
+<link rel="stylesheet" href="/css/remote.css">
+<script type="module" src="/js/remote.js"></script>
+</head>
+<body class="remote">
+<header class="r-head"><span class="led" id="r-led"></span><b>PHOSPHOR</b><span id="r-status">Connecting…</span></header>
+<main id="r-main" hidden>
+  <section class="r-now">
+    <img id="r-art" alt="" hidden>
+    <div><div class="r-title" id="r-title">Nothing playing</div><div class="r-artist" id="r-artist"></div></div>
+  </section>
+  <div class="r-buttons">
+    <button class="icon-btn" id="r-prev" data-icon="prev" aria-label="Previous"></button>
+    <button class="play-btn" id="r-play" data-icon="play" aria-label="Play"></button>
+    <button class="icon-btn" id="r-next" data-icon="next" aria-label="Next"></button>
+  </div>
+  <label class="r-slide"><span>Volume</span><input type="range" id="r-vol" min="0" max="100"></label>
+  <nav class="r-tabs" role="tablist">
+    <button role="tab" data-page="look" aria-selected="true">Templates</button>
+    <button role="tab" data-page="dials" aria-selected="false">Dials</button>
+    <button role="tab" data-page="songs" aria-selected="false">Songs</button>
+  </nav>
+  <section data-for="look"><div class="r-grid" id="r-templates"></div></section>
+  <section data-for="dials" hidden><div class="r-modes" id="r-modes"></div><div id="r-dials"></div></section>
+  <section data-for="songs" hidden>
+    <form id="r-search" class="r-search"><input type="search" placeholder="Search songs" aria-label="Search songs" autocomplete="off" enterkeyhint="search"></form>
+    <div id="r-results"></div>
+  </section>
+</main>
+<p class="r-gone" id="r-gone" hidden></p>
+</body>
+</html>

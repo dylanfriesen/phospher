@@ -39,6 +39,12 @@ export class Show {
     else this.store.setItem(key, JSON.stringify(v));
   }
 
+  /** Stars and pins were changed from outside (your account). */
+  reload() {
+    this.pins = this.read(PINS, {});
+    this.stars = this.read(STARS, DEFAULT_STARS);
+  }
+
   // ---- what goes with what
   setPin(uri, ref, name, kind) {
     delete this.pins[uri];

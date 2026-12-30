@@ -6,7 +6,7 @@
 	persist_config off
 }
 
-:8080 {
+(page) {
 	root * /srv
 	encode zstd gzip
 
@@ -23,4 +23,19 @@
 	}
 
 	file_server
+}
+
+# The public edge (scope.dylanime.com) comes in here: the page only, no accounts and no remote.
+:8080 {
+	import page
+}
+
+# The private Tailscale address comes in here and also gets the small server.
+:8081 {
+	import page
+	handle /api/* {
+		reverse_proxy phosphor-accounts:8090 {
+			flush_interval -1
+		}
+	}
 }
