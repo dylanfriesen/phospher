@@ -63,6 +63,24 @@ Headless check: open `/?debug` to get `window.__phosphor`. The CDP scripts
 used during development drove the `nerv-debug` container. At 1440×900 its
 software GPU can drop the WebGL context, so test at about 1100×700.
 
+Unit checks for the signal, settings and API code (no browser needed):
+
+```sh
+node --test tests/*.test.mjs
+```
+
+SwiftShader hides some GPU driver differences, so check shader changes on a real
+Windows GPU too.
+
+## Library
+
+Tabs for Playlists, Liked, Recent and Queue, with one search box above them. Search
+matches your own playlists first, then Spotify; Enter plays the top song. Point at a
+song for its album and "add to queue" buttons, and use "Find in playlist" to narrow a
+long list. Covers are drawn in the phosphor colour until you point at them.
+
+Keys in the panel: ↑ ↓ move · Enter play or open · Q add to queue · Backspace or Esc back.
+
 ## Picking an audio source
 
 | Setup | Source |

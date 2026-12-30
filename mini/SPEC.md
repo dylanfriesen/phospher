@@ -55,7 +55,7 @@ the Docker setup or anything else.
   - `PUT /me/player/shuffle?state=`, `PUT /me/player/repeat?state=off|context|track`
 - Errors:
   - 401: refresh once and retry.
-  - 429: honour Retry-After (cap 10 s).
+  - 429: honour Retry-After across runs (kept in `~/.cache/phosphor-mini`); over 10 s is an error, not a wait. `json` reuses an answer up to 5 s old (8 s when idle), and the last one while rate limited.
   - 403 with reason PREMIUM_REQUIRED: status message "needs Spotify Premium".
   - 404 NO_ACTIVE_DEVICE: "no active device: start Spotify somewhere".
   - Network failures: a status message, then retry on the next poll.

@@ -3,6 +3,7 @@ import { hasToken, login, NOT_LOGGED_IN } from './auth.js';
 import { clean, clock } from './text.js';
 import { runTui } from './tui.js';
 import { traceUrl } from './art.js';
+import { stripOff } from './shared.js';
 
 /** Beam path -> SVG: strokes only (the jumps between them are left out), a soft wide glow under a bright core. */
 function coverSvg(p) {
@@ -81,7 +82,8 @@ const COMMANDS = {
     console.log(`${t.playing ? '▶' : '⏸'} ${clean(t.title)}${who}  ${clock(t.progress)}/${clock(t.duration)}${where}`);
   },
   async json() {
-    console.log(JSON.stringify((await api.getPlayer()) ?? {}));
+    if (stripOff()) return console.log('{}'); // no request at all
+    console.log(JSON.stringify((await api.getPlayerShared()) ?? {}));
   },
   play: () => setPlaying(true),
   pause: () => setPlaying(false),

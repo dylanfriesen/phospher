@@ -6,6 +6,7 @@ import {
   snapshot, applyTemplate, sameSetup, templates, saveTemplates, encodeSetup, sanitize, STARTERS,
 } from './settings.js';
 import { h, toast, clamp } from './util.js';
+import { TIPS } from './tips.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const pct = (v) => `${Math.round(v * 100)}%`;
@@ -52,6 +53,9 @@ function arc(r, a0, a1) {
 }
 const A0 = -135, A1 = 135;
 
+/** Attributes that give a control its tip at the foot of the panel (and to screen readers). */
+const tipFor = (key, label) => ({ 'data-tip': key, 'data-name': label, 'aria-description': TIPS[key]?.text });
+
 /** A rotary knob: drag (up or right), scroll, arrow keys (Shift = fine), double-click = reset. */
 function knob(c) {
   const m = mapping(c);
@@ -68,7 +72,7 @@ function knob(c) {
   const pointer = svgEl('line', { x1: 28, y1: 20.5, x2: 28, y2: 15, class: 'rk-ptr' });
   svg.append(pointer);
   const out = h('output', { class: 'rk-val' });
-  const el = h('div', { class: 'rk', role: 'slider', tabindex: '0', 'aria-label': c.label, title: c.tip || '' }, svg, out, h('div', { class: 'rk-label', text: c.label }));
+  const el = h('div', { class: 'rk', role: 'slider', tabindex: '0', 'aria-label': c.label, ...tipFor(c.key, c.label) }, svg, out, h('div', { class: 'rk-label', text: c.label }));
 
   const pos = () => clamp(m.to(settings[c.key]), 0, 1);
   const setPos = (p) => {
@@ -132,7 +136,7 @@ function knob(c) {
 
 /** A lit push button for an on/off setting. */
 function lit(c) {
-  const el = h('button', { class: 'hk', title: c.tip || '', onclick: () => set(c.key, !settings[c.key]) }, h('i', { class: 'hk-led' }), h('span', { text: c.label }));
+  const el = h('button', { class: 'hk', ...tipFor(c.key, c.label), onclick: () => set(c.key, !settings[c.key]) }, h('i', { class: 'hk-led' }), h('span', { text: c.label }));
   const sync = () => el.setAttribute('aria-pressed', String(!!settings[c.key]));
   sync();
   return { key: c.key, el, sync };
@@ -141,17 +145,17 @@ function lit(c) {
 /** A segmented choice. */
 function seg(c) {
   const box = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': c.label });
-  for (const [v, text, tip] of c.options) box.append(h('button', { 'data-v': String(v), role: 'radio', text, title: tip || '', onclick: () => set(c.key, v) }));
+  for (const [v, text] of c.options) box.append(h('button', { 'data-v': String(v), role: 'radio', text, onclick: () => set(c.key, v) }));
   const sync = () => {
     for (const b of box.children) b.setAttribute('aria-checked', String(b.dataset.v === String(settings[c.key])));
   };
   sync();
-  const el = h('div', { class: 'ctl' }, h('div', { class: 'ctl-label', text: c.label }), box);
+  const el = h('div', { class: 'ctl', ...tipFor(c.key, c.label) }, h('div', { class: 'ctl-label', text: c.label }), box);
   return { key: c.key, el, sync };
 }
 
 function swatches(getAlbum) {
-  const wrap = h('div', { class: 'tints' });
+  const wrap = h('div', { class: 'tints', ...tipFor('tint', 'Phosphor') });
   for (const [id, t] of Object.entries(TINTS)) {
     const b = h('button', { class: 'swatch', 'data-tint': id, title: t.name, 'aria-label': t.name, onclick: () => set('tint', id) });
     if (t.rgb) b.style.setProperty('--sw', tintCss(t.rgb));
@@ -219,18 +223,18 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
       section('Beam',
         grid(
           K({ key: 'intensity', label: 'Intensity', min: 0.2, max: 3, log: true, fmt: (v) => v.toFixed(2) }),
-          K({ key: 'beam', label: 'Focus', min: 0.6, max: 4, log: true, fmt: (v) => `${v.toFixed(1)} px`, tip: 'Beam width' }),
-          K({ key: 'persistence', label: 'Persistence', min: 0, max: 1, fmt: pct, tip: 'How long the phosphor keeps glowing' }),
+          K({ key: 'beam', label: 'Focus', min: 0.6, max: 4, log: true, fmt: (v) => `${v.toFixed(1)} px` }),
+          K({ key: 'persistence', label: 'Persistence', min: 0, max: 1, fmt: pct }),
           K({ key: 'bloom', label: 'Glow', min: 0, max: 2.5, fmt: pct }),
-          K({ key: 'afterglow', label: 'Afterglow', min: 0, max: 1, fmt: pct, tip: 'A P7-style blue-white flash at the beam head' }),
-          K({ key: 'velocity', label: 'Speed dim', min: 0, max: 1, fmt: pct, tip: '100%: fast moves fade like a real beam. 0%: even brightness' })),
+          K({ key: 'afterglow', label: 'Afterglow', min: 0, max: 1, fmt: pct }),
+          K({ key: 'velocity', label: 'Speed dim', min: 0, max: 1, fmt: pct })),
         S({ key: 'smooth', label: 'Smoothing', options: [[1, 'Off'], [2, '2×'], [4, '4×'], [8, '8×']] })),
       section('Phosphor', use(swatches(getAlbumTint))),
       section('Graticule',
-        row(K({ key: 'graticule', label: 'Illum.', min: 0, max: 1, fmt: pct, tip: 'Graticule brightness' }),
+        row(K({ key: 'graticule', label: 'Illum.', min: 0, max: 1, fmt: pct }),
           stack(
             S({ key: 'gratStyle', label: 'Style', options: [['full', 'Grid'], ['cross', 'Cross'], ['frame', 'Frame'], ['off', 'Off']] }),
-            btns(L({ key: 'readout', label: 'Readouts', tip: 'Gains, timebase and trigger printed on the screen' }), L({ key: 'curve', label: 'CRT curve' }))))),
+            btns(L({ key: 'readout', label: 'Readouts' }), L({ key: 'curve', label: 'CRT curve' }))))),
       section('Ultrawide', S({ key: 'ultraLayout', label: 'On 21:9 and wider', options: [['wide', 'Wide grid'], ['three', 'Three screens'], ['off', 'Off']] })),
     ],
 
@@ -245,12 +249,13 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
         ch(1, 'X · Left'),
         ch(2, 'Y · Right'),
         section('Input',
-          row(K({ key: 'gain', label: 'Range', min: 0.25, max: 4, log: true, fmt: times, tip: 'Overall gain, on top of auto range' }),
-            K({ key: 'lowpass', label: 'Low-pass', map: LOWPASS, fmt: hz, tip: 'Removes fuzz above this frequency' }),
-            stack(S({ key: 'coupling', label: 'Coupling', options: [['dc', 'DC'], ['ac', 'AC', 'Remove DC offset']] }),
+          row(K({ key: 'gain', label: 'Range', min: 0.25, max: 4, log: true, fmt: times }),
+            K({ key: 'lowpass', label: 'Low-pass', map: LOWPASS, fmt: hz }),
+            stack(S({ key: 'coupling', label: 'Coupling', options: [['dc', 'DC'], ['ac', 'AC']] }),
               btns(L({ key: 'autoGain', label: 'Auto range' }), L({ key: 'swapXY', label: 'Swap X↔Y' }))))),
+        section('Sync', row(K({ key: 'delay', label: 'Delay', min: 0, max: 500, step: 5, fmt: (v) => `${Math.round(v)} ms` }), tip('If the picture moves before you hear the beat, turn this up until they line up.'))),
         section('Screen',
-          row(K({ key: 'rotation', label: 'Rotation', min: -180, max: 180, bipolar: true, step: 1, fmt: (v) => `${Math.round(v)}°`, tip: 'XY and Phase' }),
+          row(K({ key: 'rotation', label: 'Rotation', min: -180, max: 180, bipolar: true, step: 1, fmt: (v) => `${Math.round(v)}°` }),
             K({ key: 'zoom', label: 'Zoom', min: 0.25, max: 4, log: true, fmt: times }),
             h('div', { class: 'fp-cell' }, h('button', { class: 'btn ghost sm', text: 'Center', onclick: onResetView, title: 'Reset position, zoom and rotation' })))),
         tip('On the screen: scroll to zoom, drag to move, Shift-drag to rotate, double-click to reset.'),
@@ -260,38 +265,38 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
     time: () => [
       section('Horizontal',
         row(K({ key: 'timeDiv', label: 'Time/div', min: 0.05, max: 20, log: true, fmt: timeFmt }),
-          K({ key: 'hPos', label: 'Position', min: -1, max: 1, bipolar: true, fmt: (v) => `${Math.round(v * 50)}%`, tip: 'Move the trigger point; right shows what came before it' }),
+          K({ key: 'hPos', label: 'Position', min: -1, max: 1, bipolar: true, fmt: (v) => `${Math.round(v * 50)}%` }),
           stack(btns(L({ key: 'mag10', label: '×10 mag' }), L({ key: 'dual', label: 'Dual trace' }))))),
       section('Trigger',
         row(K({ key: 'trigLevel', label: 'Level', min: -1, max: 1, bipolar: true, fmt: div4 }),
           stack(
             S({ key: 'trigSource', label: 'Source', options: [['mid', 'Mid'], ['l', 'CH1'], ['r', 'CH2']] }),
             S({ key: 'trigSlope', label: 'Slope', options: [['rise', '↗ Rise'], ['fall', '↘ Fall']] }),
-            S({ key: 'trigMode', label: 'Mode', options: [['auto', 'Auto', 'Free-runs when nothing triggers'], ['normal', 'Normal', 'Only sweeps on a trigger']] })))),
-      section('Polar', S({ key: 'echoMode', label: 'Echo rings', options: [['hits', 'On hits', 'A ring bursts out on each big hit'], ['steady', 'Steady', 'Older waveforms as fixed rings']] }), row(K({ key: 'symmetry', label: 'Symmetry', min: 1, max: 8, step: 1, fmt: (v) => `${Math.round(v)}×` }), K({ key: 'echo', label: 'Echo', min: 0, max: 1, fmt: (v) => (v ? `${Math.round(v * 100)}%` : 'Off'), tip: 'Rings that burst out on big hits (or steady rings of older waveforms)' }), K({ key: 'hitSense', label: 'Hit sense', min: 0, max: 1, fmt: (v) => `${Math.round(v * 100)}%`, tip: 'How easily a hit fires a ring' }))),
+            S({ key: 'trigMode', label: 'Mode', options: [['auto', 'Auto'], ['normal', 'Normal']] })))),
+      section('Polar', S({ key: 'echoMode', label: 'Echo rings', options: [['hits', 'On hits'], ['steady', 'Steady']] }), row(K({ key: 'speed', label: 'Speed', min: 0, max: 1, fmt: pct }), K({ key: 'symmetry', label: 'Symmetry', min: 1, max: 8, step: 1, fmt: (v) => `${Math.round(v)}×` }), K({ key: 'echo', label: 'Echo', min: 0, max: 1, fmt: (v) => (v ? `${Math.round(v * 100)}%` : 'Off') }), K({ key: 'reach', label: 'Reach', min: 0, max: 1, fmt: pct }), K({ key: 'hitSense', label: 'Hit sense', min: 0, max: 1, fmt: (v) => `${Math.round(v * 100)}%` }), K({ key: 'drop', label: 'Drop', min: 0, max: 1, fmt: (v) => (v ? `${Math.round(v * 100)}%` : 'Off') }))),
       tip('The timebase drives Sweep; Polar uses the same window and trigger.'),
     ],
 
     mode: () => {
       const mode = MODES.find((x) => x.id === settings.mode);
       const per = {
-        xy: () => [btns(L({ key: 'rotate', label: 'Goniometer (M/S)', tip: 'Mono shows as a vertical line' }))],
+        xy: () => [btns(L({ key: 'rotate', label: 'Goniometer (M/S)' }))],
         phase: () => [row(K({ key: 'tau', label: 'Delay', min: 1, max: 480, log: true, step: 1, fmt: (v) => `${((v / sampleRate()) * 1000).toFixed(2)} ms` }))],
         sweep: () => [tip('Time/div, trigger and dual trace are on the Timebase tab.')],
-        polar: () => [S({ key: 'echoMode', label: 'Echo rings', options: [['hits', 'On hits', 'A ring bursts out on each big hit'], ['steady', 'Steady', 'Older waveforms as fixed rings']] }), row(K({ key: 'symmetry', label: 'Symmetry', min: 1, max: 8, step: 1, fmt: (v) => `${Math.round(v)}×` }), K({ key: 'echo', label: 'Echo', min: 0, max: 1, fmt: (v) => (v ? `${Math.round(v * 100)}%` : 'Off'), tip: 'Rings that burst out on big hits (or steady rings of older waveforms)' }), K({ key: 'hitSense', label: 'Hit sense', min: 0, max: 1, fmt: (v) => `${Math.round(v * 100)}%`, tip: 'How easily a hit fires a ring' }), K({ key: 'timeDiv', label: 'Window', min: 0.3, max: 20, log: true, fmt: (v) => `${(v * 10).toFixed(v < 1 ? 1 : 0)} ms` }))],
+        polar: () => [S({ key: 'echoMode', label: 'Echo rings', options: [['hits', 'On hits'], ['steady', 'Steady']] }), row(K({ key: 'speed', label: 'Speed', min: 0, max: 1, fmt: pct }), K({ key: 'symmetry', label: 'Symmetry', min: 1, max: 8, step: 1, fmt: (v) => `${Math.round(v)}×` }), K({ key: 'echo', label: 'Echo', min: 0, max: 1, fmt: (v) => (v ? `${Math.round(v * 100)}%` : 'Off') }), K({ key: 'reach', label: 'Reach', min: 0, max: 1, fmt: pct }), K({ key: 'hitSense', label: 'Hit sense', min: 0, max: 1, fmt: (v) => `${Math.round(v * 100)}%` }), K({ key: 'drop', label: 'Drop', min: 0, max: 1, fmt: (v) => (v ? `${Math.round(v * 100)}%` : 'Off') }), K({ key: 'timeDiv', label: 'Window', min: 0.3, max: 20, log: true, fmt: (v) => `${(v * 10).toFixed(v < 1 ? 1 : 0)} ms` })), btns(L({ key: 'dropColor', label: 'Drop colour' }))],
         cover: () => [
           S({ key: 'coverStyle', label: 'Style (C)', options: [['lines', 'Lines'], ['spiral', 'Spiral scan']] }),
           grid(
             K({ key: 'detail', label: 'Detail', min: 0.1, max: 1, fmt: pct }),
-            K({ key: 'wobble', label: 'Wobble', min: 0, max: 1, fmt: pct, tip: 'How much the audio shakes the drawing' }),
-            K({ key: 'pulse', label: 'Pulse', min: 0, max: 1, fmt: pct, tip: 'Beat pulse' })),
+            K({ key: 'wobble', label: 'Wobble', min: 0, max: 1, fmt: pct }),
+            K({ key: 'pulse', label: 'Pulse', min: 0, max: 1, fmt: pct })),
           btns(L({ key: 'titleCards', label: 'Title cards' })),
         ],
       };
       return [
         section(`${mode.label} mode`, tip(mode.hint), ...per[settings.mode]()),
         section('Choosing modes',
-          btns(L({ key: 'autoPick', label: 'Auto mode', tip: 'Switch to XY or Phase for each song by its stereo width' })),
+          btns(L({ key: 'autoPick', label: 'Auto mode' })),
           tip('Off: the mode you pick stays put. On: each new song switches to XY (wide stereo) or Phase (mostly mono), unless you picked a mode for that song or artist before.')),
       ];
     },
@@ -459,6 +464,30 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
 
   const tabs = h('div', { class: 'fp-tabs', role: 'tablist' });
   const page = h('div', { class: 'fp-page' });
+  const help = h('div', { class: 'fp-help' });
+  let helpKey = null;
+  /** Explain the control `el`, or how the dials work when there is none. */
+  function explain(el) {
+    const key = el?.dataset.tip || null;
+    if (key === helpKey && help.firstChild) return;
+    helpKey = key;
+    for (const x of page.querySelectorAll('.tipped')) x.classList.remove('tipped');
+    if (!key) {
+      help.replaceChildren(h('b', { text: 'What does it do?' }), h('p', { text: 'Point at any control to find out. Drag a dial or scroll to turn it, double-click to reset it.' }));
+      return;
+    }
+    el.classList.add('tipped');
+    const { text, modes } = TIPS[key];
+    const names = modes?.map((id) => MODES.find((m) => m.id === id).label);
+    help.replaceChildren(
+      h('b', { text: el.dataset.name }, names && h('span', { class: modes.includes(settings.mode) ? '' : 'other', text: `Only in ${names.join(', ')}` })),
+      h('p', { text }));
+  }
+  const tipped = (e) => e.target.closest?.('[data-tip]');
+  // Between two controls the last tip stays, so it doesn't flicker as the pointer moves across.
+  for (const type of ['pointerover', 'pointerdown', 'focusin']) page.addEventListener(type, (e) => tipped(e) && explain(tipped(e)));
+  // Lifting a finger also "leaves": keep the tip up so it can be read.
+  root.addEventListener('pointerleave', (e) => e.pointerType !== 'touch' && explain(null));
   function render() {
     controls = [];
     tabs.replaceChildren(...TABS.map(([id, label]) => h('button', {
@@ -472,13 +501,22 @@ export function buildKnobs(root, { getAlbumTint, sampleRate, onResetView }) {
     const top = page.scrollTop;
     page.replaceChildren(...pages[tab]());
     page.scrollTop = top;
+    help.hidden = tab === 'looks'; // nothing to turn there
+    helpKey = null;
+    help.replaceChildren();
+    explain(null);
   }
-  root.replaceChildren(tabs, page);
+  root.replaceChildren(tabs, page, help);
   render();
 
   let looksTimer = 0;
   onChange((key) => {
-    if (key === 'mode') return tab === 'mode' ? render() : undefined;
+    if (key === 'mode') {
+      if (tab === 'mode') return render();
+      const el = helpKey && page.querySelector(`[data-tip="${helpKey}"]`);
+      helpKey = null;
+      return explain(el); // the "Only in" note depends on the mode
+    }
     for (const c of controls) if (c.key === key) c.sync();
     if (tab === 'looks') {
       clearTimeout(looksTimer);

@@ -2,7 +2,7 @@
 
 import { settings, set, onChange, MODES, TINTS, DEFAULTS, applyLook, decodeLook, applyTemplate, decodeSetup, templates } from './settings.js';
 import { Renderer } from './renderer.js';
-import { SignalBuffer, AudioInput } from './audio.js';
+import { SignalBuffer, AudioInput, BandDelay } from './audio.js';
 import { Demo } from './demo.js';
 import { ScopeEngine } from './scope.js';
 import { Cover } from './cover.js';
@@ -61,7 +61,10 @@ function remember(map, key, value, cap) {
 function getArt(url) {
   if (!url) return Promise.resolve(null);
   const hit = artCache.get(url);
-  return hit ? remember(artCache, url, hit, 40) : remember(artCache, url, loadArt(url).catch(() => null), 40);
+  return hit ? remember(artCache, url, hit, 40) : remember(artCache, url, loadArt(url).catch(() => {
+    artCache.delete(url); // a failed download may work next time
+    return null;
+  }), 40);
 }
 
 async function getArtPath(url) {
@@ -115,6 +118,9 @@ function currentTint() {
   return TINTS[settings.tint]?.rgb || TINTS.p31.rgb;
 }
 
+/** The colour a drop turns to: hot pink, or blue when the beam is pink already. */
+const dropTint = () => (settings.tint === 'rose' ? TINTS.p7.rgb : [1, 0.2, 0.5]);
+
 function applyTint() {
   const rgb = currentTint();
   body.style.setProperty('--phos', tintCss(rgb, 1.25));
@@ -167,7 +173,11 @@ async function setSource(kind, arg, { quiet = false } = {}) {
     if (audio.active && !quiet) toast(`Listening to ${audio.label.toLowerCase()}`, { timeout: 2500 });
     armResume();
   } catch (e) {
-    if (e?.name === 'NotAllowedError' || e?.name === 'AbortError') toast('Capture cancelled.', { timeout: 2500 });
+    if (kind === 'input' && e?.name === 'NotAllowedError') toast('The browser is blocking audio input for this site. Allow the microphone in its site settings.', { kind: 'error', timeout: 9000 });
+    else if (e?.name === 'OverconstrainedError' || e?.name === 'NotFoundError') {
+      toast('That audio input is not connected. Pick another one.', { kind: 'error', timeout: 7000 });
+      openSource();
+    } else if (e?.name === 'NotAllowedError' || e?.name === 'AbortError') toast('Capture cancelled.', { timeout: 2500 });
     else toast(e?.message || String(e), { kind: 'error', timeout: 9000 });
   }
 }
@@ -386,7 +396,6 @@ function renderTrack() {
   } else el.art.hidden = true;
   el.dur.textContent = fmtTime(t?.duration || 0);
   document.title = t ? `${t.name} · ${t.artists} — Phosphor` : 'Phosphor — oscilloscope for Spotify';
-  library?.markPlaying(t?.uri);
 }
 
 player.addEventListener('state', renderState);
@@ -428,7 +437,11 @@ function tickProgress() {
   el.fill.style.transform = `scaleX(${p})`;
   el.bar.style.setProperty('--p', `${p * 100}%`);
   const txt = fmtTime(pos);
-  if (el.pos.textContent !== txt) el.pos.textContent = txt;
+  if (el.pos.textContent !== txt) {
+    el.pos.textContent = txt;
+    el.bar.setAttribute('aria-valuenow', String(Math.round(p * 100)));
+    el.bar.setAttribute('aria-valuetext', `${txt} of ${fmtTime(dur)}`);
+  }
 }
 
 function barFraction(e) {
@@ -496,7 +509,7 @@ $('#tp-device').addEventListener('click', async (e) => {
             player.transfer(d.id);
           },
         },
-        icon(d.type === 'Smartphone' ? 'device' : 'device'),
+        icon('device'),
         h('span', { class: 'pop-name', text: d.id === player.localId ? 'This browser' : d.name }),
         h('span', { class: 'pop-sub', text: d.is_active ? 'Playing' : d.type })
       )
@@ -565,10 +578,41 @@ document.addEventListener('pointermove', wake);
 document.addEventListener('keydown', wake);
 document.addEventListener('fullscreenchange', wake);
 
+// Keep the display on while the scope fills the screen: nobody touches the mouse during a song.
+let wakeLock = null;
+async function keepAwake() {
+  const want = !document.hidden && (!!document.fullscreenElement || body.classList.contains('immersive'));
+  if (!want) {
+    wakeLock?.release().catch(() => {});
+    wakeLock = null;
+  } else if (!wakeLock && navigator.wakeLock) {
+    try {
+      const lock = await navigator.wakeLock.request('screen');
+      lock.addEventListener('release', () => wakeLock === lock && (wakeLock = null));
+      if (wakeLock) return void lock.release();
+      wakeLock = lock;
+      keepAwake(); // the page may have left fullscreen while we waited
+    } catch {} // low battery, or not allowed: the screen just follows its usual timeout
+  }
+}
+document.addEventListener('fullscreenchange', keepAwake);
+document.addEventListener('visibilitychange', keepAwake);
+new MutationObserver(keepAwake).observe(body, { attributes: true, attributeFilter: ['class'] });
+
+// Did focus last move by keyboard? (:focus-visible can't tell: it turns on at any key press after a click.)
+let tabbed = false;
+document.addEventListener('pointerdown', () => (tabbed = false), true);
+
 document.addEventListener('keydown', (e) => {
-  if (e.target.closest?.('input, textarea, select, [contenteditable]') && e.key !== 'Escape') return;
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key;
+  if (k === 'Tab') tabbed = true;
+  // A slider keeps focus after a drag, so it only claims the keys that move it.
+  const slider = e.target.matches?.('input[type="range"]');
+  if (slider ? /^(Arrow|Page|Home|End)/.test(k) : e.target.closest?.('input, textarea, select, [contenteditable]') && k !== 'Escape') return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if ($('#source-dialog').open) return; // the dialog has the keyboard, including its own Escape
+  // Space presses a button reached with Tab. After a mouse click it still means play / pause.
+  if (k === ' ' && tabbed && e.target.matches?.('button')) return;
   // Shift+1..9: apply saved template 1..9 (by key position, so it works on any keyboard layout).
   if (e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
     const t = templates()[Number(e.code.slice(5)) - 1];
@@ -598,9 +642,11 @@ document.addEventListener('keydown', (e) => {
   else if (k === '/') {
     e.preventDefault();
     togglePanel('library', true);
-    $('.search input')?.focus();
+    $('.search input')?.select();
   } else if (k === 'Escape') {
-    if (body.classList.contains('immersive')) body.classList.remove('immersive');
+    if (!$('#help').hidden) $('#help').hidden = true;
+    else if (!devPop.hidden) devPop.hidden = true;
+    else if (body.classList.contains('immersive')) body.classList.remove('immersive');
     else for (const p of document.querySelectorAll('.panel.open')) togglePanel(p.id, false);
   } else if (k === '?') $('#help').hidden = !$('#help').hidden;
 });
@@ -855,6 +901,8 @@ function hud(now) {
   $('#hud-warn').textContent = mono ? 'MONO SOURCE · TRY PHASE MODE' : audio.active && !L.live ? 'NO AUDIO ON INPUT' : '';
 }
 
+const bandDelay = new BandDelay();
+
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, Math.max(0.001, (now - last) / 1000));
@@ -872,14 +920,18 @@ function loop(now) {
 
   if (source === 'demo' && !audio.active) demo.generate(buf, dt);
   autoTick(dt);
-  const bands = source === 'demo' && !audio.active ? demo.bands : audio.update(dt, settings.hitSense);
-
   const t = nowS();
+  const bands = bandDelay.next(source === 'demo' && !audio.active ? demo.bands : audio.update(dt, settings.hitSense), t, settings.delay);
+
   const results = engine.frame(dt, settings, cover, bands, t, plan.map((p, i) => ({ mode: p.mode, divs: rects[i].div[0] })));
+  // Drop (Polar): calm parts are dimmer with long, smoky trails; a drop is bright, crisp and changes colour.
+  const D = settings.mode === 'polar' ? settings.drop : 0, wild = D * engine.drop.level;
+  const persistence = lerp(settings.persistence, Math.max(settings.persistence, 0.8), D - wild);
+  const mood = 1 - 0.3 * D + 0.55 * wild;
   const sigma = settings.beam * renderer.dpr;
   // Stopped: the screen holds its last picture. Single: one fresh frame, then stop.
   const frozen = run === 'stop';
-  const decay = frozen ? 1 : run === 'single' ? 0 : Math.pow(lerp(0.45, 0.965, settings.persistence), dt * 60);
+  const decay = frozen ? 1 : run === 'single' ? 0 : Math.pow(lerp(0.45, 0.965, persistence), dt * 60);
   if (frozen) for (const r of results) r.count = 0;
   if (run === 'single') setRun('stop');
   const traces = results.map((res, i) => {
@@ -888,7 +940,7 @@ function loop(now) {
     const segPx = Math.max(0.04, res.meanSeg * scale[1]);
     segSmooth[i] = lerp(segSmooth[i] ?? segPx, segPx, 1 - Math.exp(-dt * 6));
     const side = plan[i].side ? 0.85 : 1;
-    const intensity = (side * settings.intensity * 0.55 * segSmooth[i] * (1 - decay)) / (2.5 * sigma);
+    const intensity = (side * mood * settings.intensity * 0.55 * segSmooth[i] * (1 - decay)) / (2.5 * sigma);
     // A hit flashes the main shape brighter for a moment.
     return { points: res.points, count: res.count, scale, intensity: intensity * (1 + 0.9 * (res.flash || 0)), screen: i, lref: segSmooth[i], extras: res.extras };
   });
@@ -906,8 +958,8 @@ function loop(now) {
     sigma,
     decay,
     exposure: 1,
-    bloom: settings.bloom,
-    tint: currentTint(),
+    bloom: settings.bloom * mood,
+    tint: settings.dropColor && wild > 0 ? currentTint().map((v, i) => lerp(v, dropTint()[i], wild)) : currentTint(),
     graticule: settings.graticule,
     gratStyle: settings.gratStyle,
     curve: settings.curve,

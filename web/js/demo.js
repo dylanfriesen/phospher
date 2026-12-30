@@ -91,5 +91,8 @@ export class Demo {
     const beatN = Math.floor(this.t * 1.6);
     this.bands.hit = beatN !== this.lastBeatN ? (beatN % 4 === 0 ? 1 : 0.55) : 0;
     this.lastBeatN = beatN;
+    // And a pretend song for Drop: 7 s calm, 4 s of build-up, 9 s of drop.
+    const p = this.t % 20;
+    this.bands.demoDrop = { level: p > 11 ? 1 : 0, build: p > 7 && p <= 11 ? (p - 7) / 4 : 0 };
   }
 }

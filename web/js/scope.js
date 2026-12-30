@@ -1,6 +1,7 @@
 // Turns the sample buffer into beam points for the current display mode.
 
-import { clamp } from './util.js';
+import { clamp, lerp } from './util.js';
+import { DropDetector } from './drop.js';
 import { BREAK } from './renderer.js';
 
 const TAU = Math.PI * 2;
@@ -45,6 +46,11 @@ export class ScopeEngine {
     this.armed = false;
     this.crossN = 0;
     this.crossT = 0;
+    this.drop = new DropDetector();
+    this.turn = 0; // Polar's rotation
+    this.spin = 0; // extra turning speed from hits in a drop
+    this.spinDir = 1;
+    this.dropHits = 0;
   }
 
   room(points) {
@@ -56,8 +62,15 @@ export class ScopeEngine {
   /** screens: [{mode, divs}]; returns one { count, square, meanSeg, points } per screen. */
   frame(dt, s, cover, bands, now, screens = [{ mode: s.mode }]) {
     const buf = this.buf;
-    const [a, b] = buf.advance(dt);
+    const [a, b] = buf.advance(dt, s.delay || 0);
     const n = b - a;
+    if (bands.demoDrop) {
+      this.drop.steer(bands.demoDrop.level, bands.demoDrop.build, dt);
+      this.drop.fired &&= s.drop > 0;
+      this.drop.growl = 0.5 + 0.5 * Math.sin(now * 14);
+    } else this.drop.update(buf, a, b, dt);
+    this.motion(dt, s, bands);
+    this.dt = dt;
 
     // Levels and automatic gain from what just arrived.
     let peak = 0, sl = 0, sr = 0, slr = 0, diff = 0;
@@ -124,6 +137,70 @@ export class ScopeEngine {
     });
   }
 
+  /** Turn the Polar circle: a slow drift, and with drop on, a spin that every hit in the drop kicks along. */
+  motion(dt, s, bands) {
+    const wild = (s.drop || 0) * this.drop.level;
+    if (wild > 0.3 && bands.hit > 0) {
+      if (++this.dropHits % 8 === 0) this.spinDir = -this.spinDir;
+      this.spin = this.spinDir * (1.2 + 2.6 * bands.hit) * wild;
+    }
+    if (this.drop.fired) this.dropHits = 0;
+    this.spin *= Math.exp(-dt * 3.2);
+    this.turn = (this.turn + dt * lerp(0.35, 1, s.speed ?? 1) * (0.12 * (1 - 0.5 * (s.drop || 0) * (1 - this.drop.level)) + this.spin + 0.35 * wild * this.spinDir)) % TAU;
+  }
+
+  /**
+   * The Polar waveform, slowed down. Drawing a new slice of music every frame makes the line race, so
+   * below full speed take a new slice only now and then, and let every point glide to it (a critically
+   * damped spring, so nothing jerks). Only the shape is slowed: slices are stored at an even loudness, and
+   * the caller scales them by how loud the music is right now, or every beat would show up late.
+   * `slot` keeps the steady echo rings apart. `read(k)` is the live value; `hit` asks for a new slice at once.
+   */
+  glide(slot, n, speed, now, read, hit = false) {
+    const take = (into) => {
+      let e = 0;
+      for (let k = 0; k < n; k++) {
+        into[k] = read(k);
+        e += into[k] * into[k];
+      }
+      const even = 1 / Math.max(0.03, Math.sqrt(e / n)); // near silence stays near silence
+      for (let k = 0; k < n; k++) into[k] *= even;
+    };
+    const slots = this.slots || (this.slots = []);
+    let w = slots[slot];
+    if (!w || w.n !== n || now - w.seen > 0.5 || now < w.seen) {
+      w = slots[slot] = { n, pos: new Float32Array(n), vel: new Float32Array(n), to: new Float32Array(n), at: now, seen: now };
+      take(w.to);
+      w.pos.set(w.to);
+      return w.pos;
+    }
+    w.seen = now;
+    const hold = 0.03 + 0.5 * Math.pow(1 - speed, 1.6); // seconds each slice is aimed for
+    if (hit || now - w.at >= hold) {
+      w.at = now;
+      take(w.to);
+    }
+    const om = 4 / hold, ex = Math.exp(-om * this.dt), { pos, vel, to } = w;
+    for (let k = 0; k < n; k++) {
+      const x = pos[k] - to[k], c = (vel[k] + om * x) * this.dt;
+      pos[k] = to[k] + (x + c) * ex;
+      vel[k] = (vel[k] - om * c) * ex;
+    }
+    return pos;
+  }
+
+  /** How loud the newest stretch is, as drawn: up at once, down softly (softer at low speed). */
+  loudness(b, W, a1, a2, g, speed) {
+    const buf = this.buf, n = Math.min(W, Math.round(buf.sampleRate * 0.02), b);
+    let e = 0;
+    for (let i = b - n; i < b; i++) {
+      const v = (buf.L(i) * a1 + buf.R(i) * a2) * 0.5 * g;
+      e += v * v;
+    }
+    const rms = n > 0 ? Math.sqrt(e / n) : 0, was = this.loud || 0;
+    return was + (rms - was) * (1 - Math.exp(-this.dt / (rms > was ? 0.004 : 0.03 + 0.05 * (1 - speed))));
+  }
+
   /** Beam points for one screen in `mode`, into this.out. */
   build(mode, divs, a, b, g, s, cover, bands, now) {
     const buf = this.buf;
@@ -153,7 +230,8 @@ export class ScopeEngine {
           winL[j] = buf.L(i + j - 2);
           winR[j] = buf.R(i + j - 2);
         }
-        for (let k = 0; k < U; k++) {
+        // The first row repeats the last frame's end; only its final point is needed to join up.
+        for (let k = i === st ? U - 1 : 0; k < U; k++) {
           const w = W6[k];
           let l = 0, r = 0;
           for (let j = 0; j < 6; j++) {
@@ -177,7 +255,7 @@ export class ScopeEngine {
           winL[j] = buf.L(p) * a1 + buf.R(p) * a2;
           winD[j] = buf.L(p - tau) * a1 + buf.R(p - tau) * a2;
         }
-        for (let k = 0; k < U; k++) {
+        for (let k = i === st ? U - 1 : 0; k < U; k++) {
           const w = W6[k];
           let m0 = 0, m1 = 0;
           for (let j = 0; j < 6; j++) {
@@ -240,24 +318,35 @@ export class ScopeEngine {
           }
         } else {
           // The same window is repeated in each of `sym` sectors around the circle.
-          const sym = Math.max(1, Math.round(s.symmetry));
+          // Drop: how calm, tense or wild the circle is right now (all neutral when it is off).
+          const D = clamp(s.drop || 0, 0, 1), lv = this.drop.level, wild = D * lv, tense = D * this.drop.build * (1 - lv);
+          if (lv > 0.5) this.dropShape = true;
+          else if (lv < 0.3) this.dropShape = false;
+          const growl = this.drop.growl;
+          const size = 0.58 * lerp(1, lerp(0.9 - 0.32 * this.drop.build, 0.92 + 0.26 * growl, lv), D); // shrinks in a build, breathes with the bass
+          const amp = 0.36 * lerp(1, lerp(0.22, 1.25, lv), D);
+          const twist = wild * 1.5 * growl;
+          const shiver = tense * tense * 0.03;
+          const sym = D > 0 && !this.dropShape ? 1 : Math.max(1, Math.round(s.symmetry));
           const per = Math.min(W, Math.ceil(16000 / sym));
           // Echo: up to four older copies as rings spreading outward. Each is drawn with fewer
           // points, so its beam moves faster and burns dimmer, the way older ripples fade.
           const onHits = s.echoMode !== 'steady';
           const echoes = onHits ? 0 : Math.ceil(clamp(s.echo || 0, 0, 1) * 4 - 1e-6);
           // On hits: the shape punches out for a moment (decays in about 150 ms).
-          if (onHits && bands.hit > 0 && s.echo > 0) {
-            this.kick = Math.max(this.kickNow(now), bands.hit);
+          if (onHits && bands.hit > 0 && (s.echo > 0 || wild > 0)) {
+            this.kick = Math.max(this.kickNow(now), bands.hit * lerp(1, lv, D));
             this.kickAt = now;
           }
           const punch = onHits && s.echo > 0 ? 1 + 0.12 * this.kickNow(now) * (0.5 + s.echo) : 1;
           const o = this.room((sym * (per + 1) + 2) * (1 + echoes));
-          const rot = now * 0.12;
+          const rot = this.turn;
+          const jolt = wild * 0.05 * this.kickNow(now); // each hit knocks the whole circle about
+          const jx = jolt * Math.sin(now * 91), jy = jolt * Math.cos(now * 77);
           // The window starts at a zero crossing but ends anywhere, which left a hard radial seam.
           // Crossfade its last stretch into the samples just before its start, so the loop closes.
           const fade = Math.max(8, Math.round(W * 0.12));
-          const spread = 0.045 + 0.05 * clamp(s.echo || 0, 0, 1);
+          const spread = lerp(0.08, 0.42, s.reach ?? 0.5);
           for (let e = echoes; e >= 0; e--) {
           if (e < echoes) { o[count * 2] = BREAK; o[count * 2 + 1] = 0; count++; }
           const back = e * Math.round(W * 0.6); // each echo is the waveform from 0.6 windows earlier
@@ -265,22 +354,27 @@ export class ScopeEngine {
           const thin = Math.pow(2.6, e); // fewer points: a faster, dimmer beam (about 1/2.6 per ring)
           const n = Math.max(24, Math.round(per / thin));
           if (trig - back - W < 1) continue;
+          const sample = (q) => {
+            const j = Math.floor((Math.round((q * per) / n) * W) / per);
+            const i = trig - back + j;
+            let v = buf.L(i) * a1 + buf.R(i) * a2;
+            const into = j - (W - fade);
+            if (into > 0) {
+              const t = into / fade;
+              v += (buf.L(i - W) * a1 + buf.R(i - W) * a2 - v) * t * t * (3 - 2 * t);
+            }
+            return v * 0.5 * g;
+          };
+          const speed = clamp(s.speed ?? 1, 0, 1);
+          const wave = speed < 1 ? this.glide(e, n + 1, Math.min(1, speed + 0.15 * wild), now, sample, bands.hit > 0) : null;
+          if (wave && e === echoes) this.loud = this.loudness(b, W, a1, a2, g, speed);
           for (let p = 0; p < sym; p++) {
             for (let q = 0; q <= n; q++) {
               const k = Math.round((q * per) / n);
-              const j = Math.floor((k * W) / per);
-              const i = trig - back + j;
-              let v = buf.L(i) * a1 + buf.R(i) * a2;
-              const into = j - (W - fade);
-              if (into > 0) {
-                const t = into / fade;
-                const e = t * t * (3 - 2 * t);
-                v += (buf.L(i - W) * a1 + buf.R(i - W) * a2 - v) * e;
-              }
-              v *= 0.5 * g;
-              const ang = rot + e * 0.07 + ((p + k / per) * TAU) / sym;
-              const r = (0.58 + clamp(v * 0.36, -0.5, 0.62)) * grow * punch;
-              put(o, r * Math.cos(ang), r * Math.sin(ang));
+              const v = wave ? wave[q] * this.loud : sample(q);
+              const ang = rot + e * 0.07 + ((p + k / per) * TAU) / sym + twist * v;
+              const r = (size + clamp(v * amp, -size * 0.86, 0.62) + (shiver ? (Math.random() - 0.5) * shiver : 0)) * grow * punch;
+              put(o, r * Math.cos(ang) + jx, r * Math.sin(ang) + jy);
             }
           }
           }
@@ -314,34 +408,44 @@ export class ScopeEngine {
     let extras = null;
     if (mode === 'polar' && s.echoMode !== 'steady' && s.echo > 0) {
       const R = this.ripples || (this.ripples = []);
-      if (bands.hit > 0 && count > 2) {
+      // With drop on, quiet parts send out no rings, and the drop itself lands with a burst of three.
+      const calm = lerp(1, this.drop.level, s.drop || 0);
+      const hit = bands.hit * calm, boom = s.drop > 0 && this.drop.fired;
+      if ((boom || (hit > 0 && calm > 0.3)) && count > 2) {
         const n = Math.ceil(count / 2);
         const pts = new Float32Array(n * 2);
         for (let i = 0, j = 0; i < count; i += 2, j++) {
           pts[j * 2] = this.out[i * 2];
           pts[j * 2 + 1] = this.out[i * 2 + 1];
         }
-        R.push({ pts, buf: new Float32Array(n * 2), n, t0: now, hit: bands.hit, spin: Math.random() < 0.5 ? -1 : 1 });
-        const max = 1 + Math.ceil(s.echo * 5);
+        const spin = Math.random() < 0.5 ? -1 : 1;
+        if (boom) for (let j = 0; j < 3; j++) R.push({ pts, buf: new Float32Array(n * 2), n, t0: now + j * 0.11, hit: 1.3 - 0.2 * j, spin });
+        else R.push({ pts, buf: new Float32Array(n * 2), n, t0: now, hit, spin });
+        const max = 4 + Math.ceil(s.echo * 6); // room for every ring still fading, so none is cut short
         while (R.length > max) R.shift();
       }
       extras = [];
       const px = s.ch1Pos, py = s.ch2Pos;
+      // The main shape has to stay readable: rings stay faint until they are clear of it, and share
+      // the light when a busy song has many of them out at once.
+      const share = 1 / (1 + 0.22 * Math.max(0, R.length - 3));
       for (let k = R.length - 1; k >= 0; k--) {
         const rp = R[k];
-        const life = (0.5 + 0.8 * s.echo) * (0.7 + 0.5 * rp.hit);
+        const life = ((0.8 + 1.2 * s.echo) * (0.7 + 0.5 * rp.hit)) / lerp(0.6, 1, s.speed ?? 1);
         const t = (now - rp.t0) / life;
+        if (t < 0) continue; // still to come
         if (t >= 1) {
           R.splice(k, 1);
           continue;
         }
-        // Burst, then glide: exponential ease-out, so the ring shoots off the hit and drifts to rest.
-        const e = (1 - Math.pow(2, -7 * t)) / (1 - Math.pow(2, -7));
-        const grow = 1 + (0.22 + 0.7 * s.echo) * (0.45 + 0.55 * rp.hit) * e;
+        // Burst, then glide: an ease-out gentle enough that the ring is still travelling as it fades.
+        const e = (1 - Math.pow(2, -3.5 * t)) / (1 - Math.pow(2, -3.5));
+        const grow = 1 + lerp(0.7, 4.3, s.reach ?? 0.5) * (0.65 + 0.35 * rp.hit) * e;
+        const away = clamp((grow - 1.12) / 0.45, 0, 1);
         const ang = rp.spin * 0.12 * e;
         const c = Math.cos(ang) * grow, sn = Math.sin(ang) * grow;
         // Brightness: a quick flash on the hit (first 6%), then a long smooth tail to nothing.
-        const env = t < 0.06 ? 1 + 0.6 * (t / 0.06) : 1.6 * Math.pow(1 - (t - 0.06) / 0.94, 1.5);
+        const env = t < 0.06 ? 1 + 0.6 * (t / 0.06) : 1.6 * Math.pow(1 - (t - 0.06) / 0.94, 2);
         // Diffusion: the beam widens to about 2.5x as the ring travels, like a shockwave spreading out.
         const soft = 1 + 1.5 * Math.pow(t, 1.2);
         // Late in its life the ring shimmers and breaks up instead of just going dark.
@@ -354,10 +458,10 @@ export class ScopeEngine {
             y += (Math.random() - 0.5) * shimmer;
           }
           // Rings may sail past the screen edge as they fade (the main trace is clamped tighter).
-          dst[i * 2] = clamp(x * c - y * sn + px, -2.6, 2.6);
-          dst[i * 2 + 1] = clamp(x * sn + y * c + py, -2.6, 2.6);
+          dst[i * 2] = clamp(x * c - y * sn + px, -5, 5);
+          dst[i * 2 + 1] = clamp(x * sn + y * c + py, -5, 5);
         }
-        extras.push({ points: dst, count: rp.n, fade: env * (0.5 + 0.7 * rp.hit), soft });
+        extras.push({ points: dst, count: rp.n, fade: env * (0.5 + 0.7 * rp.hit) * share * (0.12 + 0.88 * away * away), soft });
       }
     }
 
@@ -372,7 +476,7 @@ export class ScopeEngine {
       seg += Math.min(d, 0.04);
       segs++;
     }
-    const flash = mode === 'polar' && s.echoMode !== 'steady' && s.echo > 0 ? this.kickNow(now) : 0;
+    const flash = mode === 'polar' && s.echoMode !== 'steady' && (s.echo > 0 || s.drop > 0) ? this.kickNow(now) : 0;
     return { count, square, meanSeg: segs ? seg / segs : 0, points: this.out, extras, flash };
   }
 

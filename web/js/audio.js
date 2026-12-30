@@ -67,11 +67,11 @@ export class SignalBuffer {
     this.w += n;
   }
 
-  /** Advance the read cursor by dt seconds; returns [start, end) absolute sample indices. */
-  advance(dt) {
+  /** Advance the read cursor by dt seconds, `delay` ms late; returns [start, end) absolute sample indices. */
+  advance(dt, delay = 0) {
     const sr = this.sampleRate;
-    const latency = Math.round(sr * 0.025);
-    const target = this.w - latency;
+    const latency = Math.round(sr * (0.025 + delay / 1000));
+    const target = Math.max(0, this.w - latency);
     let n = Math.round(dt * sr);
     if (Math.abs(target - this.read) > sr * 0.2) this.read = Math.max(0, target - n);
     let end = this.read + n;
@@ -87,6 +87,29 @@ export class SignalBuffer {
   }
   R(i) {
     return this.r[i & this.mask];
+  }
+}
+
+/** Holds beats and hits back by the same delay as the picture. */
+export class BandDelay {
+  constructor() {
+    this.queue = [];
+    this.out = { bass: 0, beat: 0, hit: 0 };
+  }
+
+  /** Put in this frame's bands, get those from `delay` ms ago. A hit is never lost between two frames. */
+  next(bands, now, delay) {
+    if (!(delay > 0)) {
+      this.queue.length = 0;
+      return bands;
+    }
+    this.queue.push({ ...bands, at: now });
+    let hit = 0;
+    while (this.queue.length && this.queue[0].at <= now - delay / 1000) {
+      this.out = this.queue.shift();
+      hit = Math.max(hit, this.out.hit || 0);
+    }
+    return { ...this.out, hit };
   }
 }
 
@@ -124,10 +147,23 @@ export class AudioInput extends EventTarget {
     return this.ctx;
   }
 
+  /** Attach once the tap is ready; if it can't start, let go of the capture so the browser stops sharing. */
+  async start(ready, stream, kind, label) {
+    try {
+      await ready;
+      this.attach(stream, kind, label);
+    } catch (e) {
+      stream.getTracks().forEach((t) => t.stop());
+      throw e;
+    }
+  }
+
   async display(currentTab) {
     if (!navigator.mediaDevices?.getDisplayMedia)
       throw new Error('This browser cannot capture tab audio. Use Chrome or Edge, or pick an audio input.');
     const ctx = this.context();
+    const ready = this.ready; // this attempt's own promise: a failure clears this.ready for the next one
+    ready.catch(() => {}); // reported by start(), if we get that far
     ctx.resume().catch(() => {}); // runs now if we're inside a click; otherwise main arms a resume
     const stream = await navigator.mediaDevices.getDisplayMedia({
       video: { frameRate: 1, width: { ideal: 320 }, height: { ideal: 180 } },
@@ -151,10 +187,9 @@ export class AudioInput extends EventTarget {
           : 'No audio came through. Pick a tab with “Share tab audio” on, or the entire screen with “Also share system audio”.'
       );
     }
-    await this.ready;
     const surface = stream.getVideoTracks()[0]?.getSettings().displaySurface;
     const label = currentTab ? 'This tab' : surface === 'monitor' ? 'System audio' : surface === 'browser' ? 'Shared tab' : 'Shared audio';
-    this.attach(stream, currentTab ? 'tab' : 'display', label);
+    await this.start(ready, stream, currentTab ? 'tab' : 'display', label);
   }
 
   async inputs() {
@@ -166,6 +201,8 @@ export class AudioInput extends EventTarget {
   async useInput(deviceId) {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('Audio input is not available in this browser.');
     const ctx = this.context();
+    const ready = this.ready; // this attempt's own promise: a failure clears this.ready for the next one
+    ready.catch(() => {}); // reported by start(), if we get that far
     ctx.resume().catch(() => {}); // runs now if we're inside a click; otherwise main arms a resume
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
@@ -176,9 +213,8 @@ export class AudioInput extends EventTarget {
         channelCount: { ideal: 2 },
       },
     });
-    await this.ready;
     const track = stream.getAudioTracks()[0];
-    this.attach(stream, 'input', track?.label?.replace(/\s*\(.*?\)\s*$/, '') || 'Audio input');
+    await this.start(ready, stream, 'input', track?.label?.replace(/\s*\(.*?\)\s*$/, '') || 'Audio input');
   }
 
   attach(stream, kind, label) {
@@ -251,6 +287,15 @@ export class AudioInput extends EventTarget {
       b.beat *= 0.85;
       return b;
     }
+    // Analyse at a steady rate, at most about 80 times a second. The analyser smooths per call and
+    // flux is a per-call difference, so following a 144 or 240 Hz screen turned noise into false hits.
+    this.sinceFft = (this.sinceFft || 0) + dt;
+    if (this.sinceFft < 0.012) {
+      b.beat *= Math.pow(0.02, dt);
+      return b;
+    }
+    const step = this.sinceFft;
+    this.sinceFft = 0;
     const an = this.nodes.an;
     an.getByteFrequencyData(this.freq);
     const binHz = this.ctx.sampleRate / an.fftSize;
@@ -258,7 +303,7 @@ export class AudioInput extends EventTarget {
     let s = 0;
     for (let i = 1; i <= top; i++) s += this.freq[i];
     const bass = s / (top * 255);
-    this.bassAvg += (bass - this.bassAvg) * Math.min(1, dt * 1.5);
+    this.bassAvg += (bass - this.bassAvg) * Math.min(1, step * 1.5);
     const now = performance.now();
     if (bass > this.bassAvg * 1.18 && bass > 0.3 && now - this.lastBeat > 240) {
       b.beat = 1;
@@ -286,7 +331,7 @@ export class AudioInput extends EventTarget {
       b.hit = Math.min(1, (ratio - bar) / 3 + 0.35);
       this.lastHit = now;
     }
-    this.fluxAvg = avg + (flux - avg) * Math.min(1, dt * 2.5);
+    this.fluxAvg = avg + (flux - avg) * Math.min(1, step * 2.5);
     return b;
   }
 }

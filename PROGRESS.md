@@ -40,3 +40,74 @@ Verified headlessly: auto mode switched to XY on a fake wide-stereo feed, an art
 **herdr dock (`herdr/phosphor-dock`):** a version-checked `doc.set` on the herdr-app doc, with a backup first. The first live run passed `--json` to the miniplayer as an argument, so it exited; I fixed that and added cleanup for a dead miniplayer's strip. It is now docked under Kanto / Claude Code as t40. herdr-app hadn't redrawn that tab yet, so the panes are still at their old size (t3d is 151×47).
 
 **Not verified:** a real Spotify login and playback in the miniplayer, and how it looks inside herdr-app.
+
+## 2026-12-29: reliability pass
+
+**Fixed, each reproduced first:**
+- **Graticule missing on Windows:** `fwidth()` inside the screens loop gave nothing under D3D11 (RX 9070), so no grid lines were drawn. SwiftShader draws them, which is why headless checks on kanto never showed it. Line width is now computed from the layout.
+- **False hits on fast screens:** the onset detector ran once per frame. In a simulated 30 s mix at 180 Hz it made 24 false hits; at a steady analysis rate it makes 0. Dense, noisy material still gives some (20, was 42).
+- **Two tabs signed each other out** when Spotify rotated the refresh token. Tabs now share the token and refresh one at a time.
+- **Shared links** could store out-of-range values (symmetry 50000). Numbers are now clamped to their knob's range (`RANGES` in `settings.js`).
+- **Rate limits:** `Retry-After` now holds back every request, including polling.
+- **Player:** a slow poll no longer flips the play button back. The next song shows within about 0.7 s of the last one ending on another device (was up to 2.5 s).
+- **Keyboard:** shortcuts work after using the volume slider, Escape closes help, and Space presses a button reached with Tab.
+- **Capture:** a failed start releases the stream. A missing or blocked audio input says so.
+
+**Added:** the display stays awake in fullscreen or with the interface hidden, and `tests/` covers the parts that need no browser.
+
+**Not verified:** a real Spotify login, SDK playback, and real tab capture. These were tested against a mocked API and synthetic audio.
+
+## 2026-12-29: library panel rebuilt
+
+- **Look:** the same tabs, headings and glow as the controls panel. Covers are phosphor-tinted until pointed at or playing; missing covers get a Lissajous figure.
+- **New:** Liked and Queue tabs, add to queue, open a song's album, find within a playlist or Liked Songs (loads up to 2,000 songs), search by type with paging, full keyboard control, "Try again" on errors.
+- **Navigation:** pages stack, so Back keeps your place and loads nothing again. The account and log out moved into a small menu.
+- **Fixed:** Pause sent "play" (and Play sent "pause") when music was on another device, because the optimistic update flipped the state first.
+- **Queue limits:** Spotify can't jump within the queue or remove from it, so clicking a queued song skips forward to it.
+
+Verified against a mocked API in Chrome on a real GPU, at desktop and phone widths. Not yet tried with a real Spotify account.
+
+## 2026-12-29: basic scope by default
+
+- **Default:** Polar with no echo or symmetry, a plain circle rippled by the music (was XY).
+- **Existing browsers** switch to it once (`startBasic` in `settings.js`). The setup they had is kept as the template "My earlier setup".
+- **Links:** setup links now always name their mode. Older ones without a mode still open in XY.
+
+## 2026-12-29: tips for every control
+
+The foot of the controls panel explains the control you point at, focus or touch, and says when it only works in some modes (amber when that isn't the current one). The texts are in `web/js/tips.js`; a test fails if a setting has none.
+
+## 2026-12-29: echo rings travel further
+
+Hit rings now fly out to about twice the distance or more, keep moving while they fade, and live longer (about 1 to 2.4 s). None is cut short by the ring limit at two hits a second. Steady rings are spaced wider too.
+
+## 2026-12-29: Drop, for dubstep and EDM
+
+- **`web/js/drop.js`** hears quiet parts, build-ups and drops from sub-bass, loudness and treble, each compared with the rest of the song. It works at any volume, and learns treble only while there is bass, because build-up noise is often the brightest part.
+- **Polar's Drop knob** (off by default): calm, dim ring with no echo rings in quiet parts; shrinks and trembles in a build-up; in the drop it twists, spins with each hit, breathes with the bass and uses the Symmetry setting. The drop lands with three rings. **Drop colour** shifts the beam to pink (blue if it is pink already).
+- **Starter "The Drop"** uses it all. Without music, the demo signal runs a pretend 20 s song.
+- Checked on synthetic dubstep and house tracks, not real songs. The thresholds are in `update()`.
+
+## 2026-12-29: Polar speed
+
+**Speed** (50% by default) slows Polar down. Below 100%, `glide()` in `scope.js` takes a new slice of music only every so often (about 0.2 s at 50%, 0.5 s at 0%) and moves each point there on a critically damped spring. Rotation and echo rings slow down too. Hits, bass and drops still react at once. 100% is the old live behaviour.
+
+Speed is a preference, like the ultrawide layout: templates and links neither store nor change it, so one dial sets it for every Polar setup.
+
+## 2026-12-29: sync
+
+- **Fixed:** the Speed smoothing also smoothed loudness, so at 50% the ring swelled about 200 ms after the beat. Now only the shape glides, and its size follows the live loudness: about 30 ms at every speed (measured by cross-correlating ring size with the audio).
+- **Delay** (Channels tab, Sync): holds picture, beats and hits back 0 to 500 ms for speakers that play late. A preference, so templates don't change it.
+- Not measured: the delay inside Chrome's tab capture and real speakers.
+
+## 2026-12-29: echo reach
+
+**Reach** (Polar) sets how far echo rings travel, for both kinds of ring; Echo now only sets how many there are and how long they last. Rings stay faint until they are clear of the main shape, and dim when more than three are out, so busy songs keep a readable centre.
+
+## 2026-12-29: Spotify rate limit
+
+The herdr strip runs `phosphor-mini json` every 2 s while playing. Each run was a new process, so none knew about an earlier 429 and they kept asking. Runs now share the wait time and the last answer (`mini/src/shared.js`): at most one request every 5 s, and none while Spotify says to wait.
+
+The page had the same fault: Spotify's response didn't list Retry-After as readable by browsers, so it assumed 1 s and kept asking. It now waits 5 s, 15 s, 45 s ... up to 15 min, remembers that across reloads and tabs, and polls every 15 s (was 6) while music plays in the browser.
+
+**The herdr strip is switched off** (2026-12-29, on request): while `~/.config/phosphor-mini/strip-off` exists on kanto, `phosphor-mini json` answers `{}` without contacting Spotify, so the strip shows "Nothing playing". Delete the file to bring it back.

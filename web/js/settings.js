@@ -3,7 +3,7 @@
 const KEY = 'phosphor.settings.v1';
 
 export const DEFAULTS = Object.freeze({
-  mode: 'xy',
+  mode: 'polar', // with no echo or symmetry: one plain circle that the music ripples
   // display
   intensity: 1,
   persistence: 0.62,
@@ -21,6 +21,7 @@ export const DEFAULTS = Object.freeze({
   // input
   autoGain: true,
   gain: 1,
+  delay: 0, // ms the picture is held back, for speakers that play late (Bluetooth)
   // channels (CH1 = left = X, CH2 = right = Y)
   ch1Gain: 1,
   ch2Gain: 1,
@@ -46,9 +47,13 @@ export const DEFAULTS = Object.freeze({
   timeDiv: 2,
   dual: false,
   symmetry: 1,
+  speed: 0.5, // Polar: how fast the shape changes. 1 = live, every frame a new slice of the music
   echo: 0, // Polar echo amount, 0..1 (0 = off)
+  reach: 0.5, // how far the echo rings travel from the circle, 0..1
   echoMode: 'hits', // hits: rings burst out on each big hit; steady: older waveforms as fixed rings
   hitSense: 0.5, // how easily a hit fires, 0..1
+  drop: 0, // Polar: how far quiet parts calm down and drops let loose, 0..1 (0 = off)
+  dropColor: true, // with drop on: the beam changes colour in a drop
   detail: 0.55,
   wobble: 0.3,
   pulse: 0.6,
@@ -77,7 +82,17 @@ export const TINTS = {
   album: { name: 'From the album art', rgb: null },
 };
 
-/** Keep only known keys of the right type with valid choices: stored settings, templates and links. */
+// The range each number may take, the same as its knob. Links and imported files can hold anything,
+// and some values (symmetry above all) decide how much work every frame does.
+export const RANGES = {
+  intensity: [0.2, 3], persistence: [0, 1], beam: [0.6, 4], bloom: [0, 2.5], graticule: [0, 1],
+  velocity: [0, 1], afterglow: [0, 1], gain: [0.25, 4], delay: [0, 500], ch1Gain: [0.1, 10], ch2Gain: [0.1, 10],
+  ch1Pos: [-1, 1], ch2Pos: [-1, 1], lowpass: [0, 20000], rotation: [-180, 180], zoom: [0.25, 4],
+  trigLevel: [-1, 1], hPos: [-1, 1], tau: [1, 480], timeDiv: [0.05, 20], symmetry: [1, 8], speed: [0, 1],
+  echo: [0, 1], reach: [0, 1], hitSense: [0, 1], drop: [0, 1], detail: [0.1, 1], wobble: [0, 1], pulse: [0, 1],
+};
+
+/** Keep only known keys of the right type, in range, with valid choices: stored settings, templates and links. */
 export function sanitize(raw) {
   const out = {};
   if (!raw || typeof raw !== 'object') return out;
@@ -99,6 +114,7 @@ export function sanitize(raw) {
   };
   for (const [k, ok] of Object.entries(choices)) if (k in out && !ok.includes(out[k])) delete out[k];
   if ('smooth' in out && ![1, 2, 4, 8].includes(out.smooth)) delete out.smooth;
+  for (const [k, [lo, hi]] of Object.entries(RANGES)) if (k in out) out[k] = Math.min(hi, Math.max(lo, out[k]));
   return out;
 }
 
@@ -114,11 +130,19 @@ export const settings = { ...DEFAULTS, ...load() };
 const subs = new Set();
 let saveTimer = 0;
 
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  localStorage.setItem(KEY, JSON.stringify(settings));
+}
+// A change made just before closing or reloading the page must not be lost.
+globalThis.addEventListener?.('pagehide', () => saveTimer && save());
+
 export function set(key, value) {
   if (settings[key] === value) return;
   settings[key] = value;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => localStorage.setItem(KEY, JSON.stringify(settings)), 250);
+  saveTimer = setTimeout(save, 250);
   for (const fn of subs) fn(key, value);
 }
 
@@ -168,11 +192,8 @@ export function encodeLook(look = currentLook()) {
 
 export function decodeLook(str) {
   try {
-    const raw = JSON.parse(atob(str.replace(/-/g, '+').replace(/_/g, '/')));
-    const out = {};
-    for (const k of LOOK_KEYS) if (k in raw && typeof raw[k] === typeof DEFAULTS[k]) out[k] = raw[k];
-    if (out.tint && !TINTS[out.tint]) delete out.tint;
-    return out;
+    const raw = sanitize(JSON.parse(atob(str.replace(/-/g, '+').replace(/_/g, '/'))));
+    return Object.fromEntries(Object.entries(raw).filter(([k]) => LOOK_KEYS.includes(k)));
   } catch {
     return null;
   }
@@ -181,7 +202,7 @@ export function decodeLook(str) {
 // ---- templates: a whole scope setup (mode and every control) ----------------------------
 
 /** Settings that describe this screen or how you like to work, not a scope setup: never in a template. */
-const NOT_IN_TEMPLATE = ['autoPick', 'ultraLayout'];
+const NOT_IN_TEMPLATE = ['autoPick', 'ultraLayout', 'speed', 'delay'];
 export const TEMPLATE_KEYS = Object.keys(DEFAULTS).filter((k) => !NOT_IN_TEMPLATE.includes(k));
 
 export function snapshot() {
@@ -204,6 +225,10 @@ export const sameSetup = (a, b) => TEMPLATE_KEYS.every((k) => (k in a ? a[k] : D
  * save it under Templates to keep a copy you can change.
  */
 export const STARTERS = [
+  {
+    id: 'thedrop', name: 'The Drop', tag: 'Polar · dubstep, EDM', desc: 'A calm blue ring in the quiet parts. It tightens in the build-up and goes wild on the drop.',
+    values: { mode: 'polar', drop: 1, dropColor: true, symmetry: 4, timeDiv: 1.4, echo: 0.9, echoMode: 'hits', hitSense: 0.6, tint: 'p7', persistence: 0.55, bloom: 1.2, intensity: 1.2, afterglow: 0.25, beam: 1.1, gratStyle: 'off' },
+  },
   {
     id: 'shockwave', name: 'Shockwave', tag: 'Polar · hits', desc: 'Every kick fires a ring that bursts out and fades. Built for drops.',
     values: { mode: 'polar', symmetry: 3, timeDiv: 1.6, echo: 0.85, echoMode: 'hits', hitSense: 0.6, tint: 'rose', persistence: 0.55, bloom: 1.5, intensity: 1.25, afterglow: 0.35, beam: 1.2, gratStyle: 'cross', graticule: 0.5 },
@@ -261,7 +286,7 @@ export function saveTemplates(list) {
 
 /** A template as a URL-safe string, for share links (#t=...): only the values that differ from the defaults. */
 export function encodeSetup(values) {
-  const diff = {};
+  const diff = { mode: values.mode || DEFAULTS.mode }; // always spelled out, so a new default can't change old links
   for (const k of TEMPLATE_KEYS) if (values[k] !== undefined && values[k] !== DEFAULTS[k]) diff[k] = values[k];
   const bytes = new TextEncoder().encode(JSON.stringify(diff));
   let bin = '';
@@ -271,11 +296,32 @@ export function encodeSetup(values) {
 export function decodeSetup(str) {
   try {
     const bin = atob(str.replace(/-/g, '+').replace(/_/g, '/'));
-    return sanitize(JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)))));
+    const v = sanitize(JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)))));
+    return { ...v, mode: v.mode || 'xy' }; // links made while XY was the default left it out
   } catch {
     return null;
   }
 }
+
+// Once per browser: start from the basic scope. A setup stored before that became the default is kept as a template.
+const START_KEY = 'phosphor.start.v1';
+export function startBasic() {
+  try {
+    if (localStorage.getItem(START_KEY)) return;
+    if (localStorage.getItem(KEY)) {
+      const old = snapshot();
+      if (!sameSetup(old, {})) {
+        const list = templates();
+        if (list.length >= 60) return; // no room to keep it, so leave the setup alone
+        if (!list.some((t) => sameSetup(t.values, old))) saveTemplates([...list, { name: 'My earlier setup', values: old }]);
+        for (const k of TEMPLATE_KEYS) settings[k] = DEFAULTS[k];
+        save();
+      }
+    }
+    localStorage.setItem(START_KEY, '1');
+  } catch { /* storage is blocked or full: keep what is there */ }
+}
+startBasic();
 
 const USER_KEY = 'phosphor.looks.v1';
 export function userLooks() {

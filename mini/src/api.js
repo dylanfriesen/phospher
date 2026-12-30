@@ -1,9 +1,10 @@
 // Thin Spotify Web API client. Every failure surfaces as an Error with a
 // message fit for the status line.
 import { accessToken, AuthError } from './auth.js';
+import { block, blockedUntil, forgetPlayer, savePlayer, savedPlayer } from './shared.js';
 
 const BASE = 'https://api.spotify.com/v1';
-let blockedUntil = 0; // set by 429 responses
+const MAX_WAIT = 10_000; // a longer wait becomes an error, not a hang
 
 export class ApiError extends Error {
   constructor(message, status = 0, reason = '') {
@@ -20,7 +21,8 @@ async function request(method, path) {
   let limited = false;
   let force = false;
   for (;;) {
-    const wait = blockedUntil - Date.now();
+    const wait = blockedUntil() - Date.now();
+    if (wait > MAX_WAIT) throw new ApiError(`Spotify is limiting requests, ${Math.ceil(wait / 1000)} s to go`, 429);
     if (wait > 0) await sleep(wait);
     const token = await accessToken(force);
     force = false;
@@ -41,7 +43,10 @@ async function request(method, path) {
     } catch {
       // some control endpoints answer 200 with a non-JSON body
     }
-    if (res.ok) return body;
+    if (res.ok) {
+      if (method !== 'GET') forgetPlayer();
+      return body;
+    }
 
     if (res.status === 401) {
       if (!refreshed) {
@@ -52,7 +57,7 @@ async function request(method, path) {
     }
     if (res.status === 429) {
       const secs = Number(res.headers.get('retry-after')) || 1;
-      blockedUntil = Date.now() + Math.min(10, Math.max(1, secs)) * 1000;
+      block(Date.now() + Math.max(1, secs) * 1000);
       if (!limited) {
         limited = true;
         continue;
@@ -69,7 +74,24 @@ async function request(method, path) {
 }
 
 /** Player state, or null when there is no active device. */
-export const getPlayer = () => request('GET', '/me/player?additional_types=episode');
+export async function getPlayer() {
+  const raw = await request('GET', '/me/player?additional_types=episode');
+  savePlayer(raw);
+  return raw;
+}
+
+/** The same, for callers that ask often: reuses an answer a few seconds old, or an older one while rate limited. */
+export async function getPlayerShared() {
+  const saved = savedPlayer(blockedUntil() > Date.now());
+  if (saved !== undefined) return saved;
+  try {
+    return await getPlayer();
+  } catch (err) {
+    const last = err.status === 429 ? savedPlayer(true) : undefined;
+    if (last !== undefined) return last;
+    throw err;
+  }
+}
 export const play = () => request('PUT', '/me/player/play');
 export const pause = () => request('PUT', '/me/player/pause');
 export const next = () => request('POST', '/me/player/next');

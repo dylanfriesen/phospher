@@ -135,8 +135,9 @@ float hash(vec2 p) {
   p += dot(p, p + 45.32);
   return fract(p.x * p.y);
 }
-float line(float t) {
-  float w = max(fwidth(t), 1e-5);
+// w is how much t changes per pixel. It is passed in, not taken from fwidth(): inside the screens
+// loop some Windows drivers return 0 for that, and the whole graticule vanished.
+float line(float t, float w) {
   float d = abs(fract(t + 0.5) - 0.5) / w;
   return 1.0 - smoothstep(0.35, 1.25, d);
 }
@@ -170,11 +171,12 @@ void main() {
     vec4 R = uRect[i];
     vec2 rel = (px - R.xy) / R.zw;
     vec2 dv = (rel * 0.5 + 0.5) * uDiv[i];
+    vec2 w = 0.5 * uDiv[i] / R.zw;
     float edgeX = 1.0 - smoothstep(1.0, 1.0 + 1.5 / R.z, abs(rel.x));
     float edgeY = 1.0 - smoothstep(1.0, 1.0 + 1.5 / R.w, abs(rel.y));
-    float grid = max(line(dv.x), line(dv.y)) * edgeX * edgeY;
-    float tickH = line(dv.x * 5.0) * (1.0 - smoothstep(3.0 * uDpr, 4.5 * uDpr, abs(px.y - R.y))) * edgeX;
-    float tickV = line(dv.y * 5.0) * (1.0 - smoothstep(3.0 * uDpr, 4.5 * uDpr, abs(px.x - R.x))) * edgeY;
+    float grid = max(line(dv.x, w.x), line(dv.y, w.y)) * edgeX * edgeY;
+    float tickH = line(dv.x * 5.0, w.x * 5.0) * (1.0 - smoothstep(3.0 * uDpr, 4.5 * uDpr, abs(px.y - R.y))) * edgeX;
+    float tickV = line(dv.y * 5.0, w.y * 5.0) * (1.0 - smoothstep(3.0 * uDpr, 4.5 * uDpr, abs(px.x - R.x))) * edgeY;
     float ticks = max(tickH, tickV) * 0.75;
     float g;
     if (uGStyle < 0.5) {
@@ -425,6 +427,7 @@ export class Renderer {
   }
 
   clear() {
+    if (this.lost || !this.targets) return;
     const gl = this.gl;
     for (const t of Object.values(this.targets)) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
@@ -447,7 +450,7 @@ export class Renderer {
     gl.uniform1f(this.decay.u.uDecay, f.decay);
     gl.uniform1f(this.decay.u.uFlash, f.flashDecay ?? 0.4);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    if (!this.hdr) {
+    if (!this.hdr && f.decay < 1) {
       // 8-bit buffers round small values back up forever; knock off one step per frame.
       gl.blendEquation(gl.FUNC_REVERSE_SUBTRACT);
       gl.blendFunc(gl.ONE, gl.ONE);

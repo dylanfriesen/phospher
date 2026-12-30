@@ -1,0 +1,308 @@
+// Checks for the parts of the page that need no browser. Run: node --test tests/*.test.mjs
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+
+globalThis.window ??= {};
+const store = new Map();
+globalThis.localStorage = {
+  getItem: (k) => store.get(k) ?? null,
+  setItem: (k, v) => void store.set(k, String(v)),
+  removeItem: (k) => void store.delete(k),
+};
+
+const S = await import('../web/js/settings.js');
+const { DropDetector } = await import('../web/js/drop.js');
+const { TIPS } = await import('../web/js/tips.js');
+const { SignalBuffer, AudioInput, BandDelay } = await import('../web/js/audio.js');
+const { ScopeEngine } = await import('../web/js/scope.js');
+const { Player } = await import('../web/js/player.js');
+const { matches } = await import('../web/js/library.js');
+const { api, rateLimitedFor } = await import('../web/js/api.js');
+
+beforeEach(() => store.clear());
+
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+const quiet = { bass: 0, beat: 0, hit: 0 };
+
+function sine(buf, seconds, hz = 220) {
+  const n = Math.round(buf.sampleRate * seconds);
+  const l = new Float32Array(n), r = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    l[i] = 0.5 * Math.sin((2 * Math.PI * hz * i) / buf.sampleRate);
+    r[i] = 0.5 * Math.cos((2 * Math.PI * hz * i) / buf.sampleRate);
+  }
+  buf.write(l, r);
+}
+
+test('every number setting has a range that holds its default', () => {
+  for (const [k, v] of Object.entries(S.DEFAULTS)) {
+    if (typeof v !== 'number' || k === 'smooth') continue;
+    assert.ok(S.RANGES[k], `${k} has no range`);
+    assert.ok(v >= S.RANGES[k][0] && v <= S.RANGES[k][1], k);
+  }
+});
+
+test('every control has a tip, and tips name real modes', () => {
+  assert.deepEqual(Object.keys(TIPS).sort(), Object.keys(S.DEFAULTS).filter((k) => k !== 'mode').sort());
+  for (const [k, t] of Object.entries(TIPS)) {
+    assert.ok(t.text.length > 20 && t.text.length <= 110, `${k}: ${t.text.length} characters`);
+    for (const m of t.modes || []) assert.ok(S.MODES.some((x) => x.id === m), k);
+  }
+});
+
+test('starters and presets pass through sanitize unchanged', () => {
+  for (const t of [...S.STARTERS, ...S.PRESETS]) assert.deepEqual(S.sanitize(t.values), t.values, t.name);
+});
+
+test('shared links: a round trip keeps the setup, hostile values are pulled into range', () => {
+  const setup = S.STARTERS[0].values;
+  assert.ok(S.sameSetup(S.decodeSetup(S.encodeSetup(setup)), setup));
+  const bad = S.decodeSetup(b64({ symmetry: 1e6, tau: -5, intensity: 1e30, mode: 'nope', smooth: 3, extra: 1 }));
+  assert.deepEqual(bad, { symmetry: 8, tau: 1, intensity: 3, mode: 'xy' });
+  assert.deepEqual(S.decodeLook(b64({ bloom: 1e9, gratStyle: 'nope', symmetry: 4 })), { bloom: 2.5 });
+  assert.equal(S.decodeSetup('%%%'), null);
+});
+
+test('links made while XY was the default still open in XY', () => {
+  assert.equal(S.decodeSetup(b64({ bloom: 1 })).mode, 'xy');
+  assert.equal(S.decodeSetup(S.encodeSetup({ ...S.DEFAULTS })).mode, S.DEFAULTS.mode);
+});
+
+test('the basic start happens once and keeps the old setup as a template', () => {
+  const busy = { ...S.DEFAULTS, ...S.STARTERS[0].values, ultraLayout: 'three' };
+  store.set('phosphor.settings.v1', JSON.stringify(busy));
+  Object.assign(S.settings, busy);
+  S.startBasic();
+  assert.ok(S.sameSetup(S.settings, {}));
+  assert.equal(S.settings.ultraLayout, 'three');
+  assert.equal(S.templates().length, 1);
+  assert.ok(S.sameSetup(S.templates()[0].values, busy));
+  Object.assign(S.settings, busy);
+  S.startBasic();
+  assert.equal(S.settings.symmetry, busy.symmetry);
+  Object.assign(S.settings, S.DEFAULTS);
+});
+
+test('every mode draws finite points, and never more than its buffer holds', () => {
+  for (const mode of ['xy', 'phase', 'sweep', 'polar'])
+    for (const extra of [{}, { symmetry: 8, echo: 1, echoMode: 'steady', smooth: 8, dual: true, timeDiv: 20 }, { timeDiv: 0.05, mag10: true }]) {
+      const buf = new SignalBuffer();
+      sine(buf, 2.5);
+      const eng = new ScopeEngine(buf);
+      const s = { ...S.DEFAULTS, ...extra, mode };
+      eng.frame(1 / 60, s, null, quiet, 1);
+      const [r] = eng.frame(1 / 60, s, null, quiet, 1.02);
+      assert.ok(r.count > 10, `${mode} drew ${r.count}`);
+      assert.ok(r.count * 2 <= r.points.length, `${mode} overflowed`);
+      for (let i = 0; i < r.count * 2; i++) assert.ok(Number.isFinite(r.points[i]), `${mode} point ${i}`);
+    }
+});
+
+test('XY frames join up without redrawing the last sample', () => {
+  const buf = new SignalBuffer();
+  sine(buf, 1);
+  const eng = new ScopeEngine(buf);
+  const s = { ...S.DEFAULTS, mode: 'xy', autoGain: false, smooth: 4 };
+  const pts = (r) => Array.from({ length: r.count }, (_, i) => `${r.points[i * 2]},${r.points[i * 2 + 1]}`);
+  eng.frame(1 / 60, s, null, quiet, 1);
+  const a = pts(eng.frame(1 / 60, s, null, quiet, 1.02)[0]);
+  const b = pts(eng.frame(1 / 60, s, null, quiet, 1.04)[0]);
+  assert.equal(b[0], a.at(-1));
+  assert.ok(!a.includes(b[1]));
+});
+
+test('polling looks again right after the song should end', () => {
+  globalThis.document ??= { hidden: false };
+  const p = new Player();
+  const at = performance.now();
+  Object.assign(p.state, { track: { uri: 'x' }, paused: false, duration: 100_000, position: 98_500, at });
+  assert.ok(Math.abs(p.nextPoll() - 1750) < 50);
+  p.state.position = 99_990; // never faster than once a second
+  assert.equal(p.nextPoll(), 1000);
+  p.state.position = 5000;
+  assert.equal(p.nextPoll(), 2500);
+  p.state.paused = true;
+  assert.equal(p.nextPoll(), 2500);
+});
+
+test('pause sends pause and play sends play to another device', async () => {
+  const auth = await import('../web/js/auth.js');
+  store.set('phosphor.auth.v1', JSON.stringify({ access: 'a', refresh: 'r', expires: Date.now() + 3.6e6 }));
+  globalThis.fetch = async () => new Response(JSON.stringify({ access_token: 'b', expires_in: 3600 }));
+  await auth.refresh();
+  const sent = [];
+  globalThis.fetch = async (u) => (sent.push(new URL(u).pathname.split('/').pop()), new Response(null, { status: 204 }));
+  const p = new Player();
+  Object.assign(p.state, { track: { uri: 'x' }, deviceId: 'd', paused: false });
+  await p.togglePlay();
+  await p.togglePlay();
+  clearTimeout(p.timer);
+  assert.deepEqual(sent, ['pause', 'play']);
+});
+
+test('find ignores case, accents and word order', () => {
+  assert.ok(matches('Déjà Vu Beyoncé', 'beyonce deja'));
+  assert.ok(!matches('Glass Harbor', 'glass tide'));
+});
+
+test('a long Retry-After stops every request instead of retrying early', async () => {
+  store.set('phosphor.auth.v1', JSON.stringify({ access: 'a', refresh: 'r', expires: Date.now() + 3.6e6 }));
+  const auth = await import('../web/js/auth.js');
+  globalThis.fetch = async () => new Response(JSON.stringify({ access_token: 'a', expires_in: 3600 }));
+  await auth.refresh();
+  let calls = 0;
+  globalThis.fetch = async () => (calls++, new Response('{}', { status: 429, headers: { 'Retry-After': '30' } }));
+  await assert.rejects(api('/me'), { status: 429 });
+  await assert.rejects(api('/me'), { status: 429 });
+  assert.equal(calls, 1);
+  assert.ok(rateLimitedFor() > 25_000);
+});
+
+test('without a readable Retry-After, waits grow, survive a reload and clear on success', async () => {
+  const real = Date.now;
+  let now = real() + 1e6, calls = 0;
+  Date.now = () => now;
+  try {
+    const { api, rateLimitedFor } = await import('../web/js/api.js?fresh');
+    store.set('phosphor.auth.v1', JSON.stringify({ access: 'a', refresh: 'r', expires: now + 1e9 }));
+    const auth = await import('../web/js/auth.js');
+    globalThis.fetch = async () => new Response(JSON.stringify({ access_token: 'a', expires_in: 1e6 }));
+    await auth.refresh();
+    const waits = [];
+    globalThis.fetch = async () => (calls++, new Response('{}', { status: 429 }));
+    for (let i = 0; i < 7; i++) {
+      await assert.rejects(api('/me', { retry429: false }), { status: 429 });
+      waits.push(Math.round(rateLimitedFor() / 1000));
+      now += rateLimitedFor() + 1;
+    }
+    assert.deepEqual(waits, [5, 15, 45, 135, 405, 900, 900]);
+    now -= 500_000;
+    const again = await import('../web/js/api.js?reloaded');
+    await assert.rejects(again.api('/me'), { status: 429 });
+    assert.equal(calls, 7);
+    now += 500_000;
+    globalThis.fetch = async () => new Response('{"ok":true}');
+    await again.api('/me');
+    assert.equal(again.rateLimitedFor(), 0);
+    assert.equal(store.has('phosphor.limit.v1'), false);
+  } finally {
+    Date.now = real;
+  }
+});
+
+test('one kick is one hit at any screen refresh rate', () => {
+  for (const hz of [60, 75, 120, 144, 180, 240]) {
+    const a = new AudioInput(new SignalBuffer());
+    let now = 0;
+    const real = performance.now;
+    performance.now = () => now * 1000;
+    try {
+      a.ctx = { sampleRate: 48000 };
+      a.freq = new Uint8Array(1024);
+      // A kick every 500 ms whose level rises over 40 ms, as the analyser's window slides onto it.
+      const an = { fftSize: 2048, getByteFrequencyData: (f) => {
+        const t = now % 0.5;
+        f.fill(20);
+        f.fill(20 + 200 * Math.min(1, t / 0.04) * Math.exp(-Math.max(0, t - 0.04) * 9), 0, 12);
+      } };
+      a.nodes = { an };
+      let hits = 0;
+      for (let i = 0; i < hz * 6; i++, now += 1 / hz) hits += a.update(1 / hz).hit > 0;
+      assert.ok(hits >= 11 && hits <= 13, `${hz} Hz: ${hits} hits for 12 kicks`);
+    } finally {
+      performance.now = real;
+    }
+  }
+});
+
+test('drop detector: calm in the quiet part, tense in the build-up, fires once as the drop lands, at any volume', () => {
+  const sr = 48000;
+  let seed = 3;
+  const noise = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x3fffffff) - 1;
+  const x = Float32Array.from({ length: sr * 20 }, (_, i) => {
+    const t = i / sr, sin = (f) => Math.sin(2 * Math.PI * f * t);
+    if (t < 6 || t >= 15) return 0.08 * sin(220) + 0.05 * sin(330); // a pad
+    if (t < 10) return 0.08 * sin(220) + 0.05 * (t - 6) * noise(); // a riser
+    return 0.45 * sin(55) + 0.12 * noise() + 0.15 * sin(440); // the drop
+  });
+  for (const volume of [1, 0.1]) {
+    const d = new DropDetector(), at = {}, fired = [];
+    const read = (i) => x[i] * volume;
+    for (let k = 0; k < 1200; k++) {
+      d.update({ sampleRate: sr, L: read, R: read }, k * 800, (k + 1) * 800, 1 / 60);
+      if (d.fired) fired.push(k / 60);
+      if (k % 60 === 59) at[(k + 1) / 60] = [d.level, d.build];
+    }
+    assert.ok(at[5][0] < 0.1 && at[5][1] < 0.2, `quiet ${at[5]}`);
+    assert.ok(at[10][0] < 0.2 && at[10][1] > 0.6, `build ${at[10]}`);
+    assert.ok(at[12][0] > 0.8 && at[15][0] > 0.8, `drop ${at[12]}`);
+    assert.ok(at[19][0] < 0.1, `after ${at[19]}`);
+    assert.equal(fired.length, 1);
+    assert.ok(fired[0] >= 10 && fired[0] < 10.3, `fired at ${fired[0]}`);
+  }
+});
+
+test('Polar speed: turning it down makes the line move slower, without flattening it', () => {
+  const run = (speed) => {
+    const sr = 48000, buf = new SignalBuffer(), engine = new ScopeEngine(buf);
+    const st = { ...S.DEFAULTS, mode: 'polar', speed };
+    let last = null, moved = 0, size = 0, frames = 0, t = 0;
+    for (let f = 0; f < 360; f++) {
+      const x = Float32Array.from({ length: sr / 120 }, () => { t += 1 / sr; return 0.3 * Math.sin(2 * Math.PI * (110 + 9 * Math.sin(t)) * t) + 0.2 * Math.sin(2 * Math.PI * 277 * t); });
+      buf.write(x, x);
+      const [r] = engine.frame(1 / 120, st, {}, quiet, f / 120, [{ mode: 'polar', divs: 10 }]);
+      const radii = Float32Array.from({ length: r.count }, (_, i) => Math.hypot(r.points[2 * i], r.points[2 * i + 1]));
+      if (f > 120 && last?.length === radii.length) {
+        let d = 0, z = 0;
+        radii.forEach((v, i) => { d += Math.abs(v - last[i]); z += Math.abs(v - 0.58); });
+        moved += d / radii.length; size += z / radii.length; frames++;
+      }
+      last = radii;
+    }
+    return [moved / frames, size / frames];
+  };
+  const [live, liveSize] = run(1), [half, halfSize] = run(0.5), [slow, slowSize] = run(0);
+  assert.ok(half < live * 0.5 && slow < half * 0.7);
+  assert.ok(halfSize > liveSize * 0.6 && slowSize > liveSize * 0.6);
+});
+
+test('Polar speed is one setting for every template', () => {
+  S.set('speed', 0.2);
+  for (const t of S.STARTERS) {
+    S.applyTemplate({ ...t.values, speed: 0.9 }); // even one saved with a speed of its own
+    assert.equal(S.settings.speed, 0.2, t.name);
+  }
+  assert.ok(!('speed' in S.snapshot()));
+  Object.assign(S.settings, S.DEFAULTS);
+});
+
+test('Polar grows with a beat at once, however slow the lines are', () => {
+  for (const speed of [1, 0.5, 0]) {
+    const sr = 48000, buf = new SignalBuffer(), engine = new ScopeEngine(buf);
+    const st = { ...S.DEFAULTS, mode: 'polar', speed, autoGain: false };
+    let quietSize = 0, late = null, n = 0;
+    for (let f = 0; f < 240 && late === null; f++) {
+      const x = Float32Array.from({ length: sr / 120 }, () => (n++ < sr ? 0.02 : 0.3) * Math.sin((2 * Math.PI * 220 * n) / sr)); // loud after 1 s
+      buf.write(x, x);
+      const [r] = engine.frame(1 / 120, st, {}, quiet, f / 120, [{ mode: 'polar', divs: 10 }]);
+      let size = 0;
+      for (let i = 0; i < r.count; i++) size = Math.max(size, Math.abs(Math.hypot(r.points[2 * i], r.points[2 * i + 1]) - 0.58));
+      if (f === 110) quietSize = size;
+      if (f > 120 && size > quietSize * 5) late = (f - 119) / 120;
+    }
+    assert.ok(late !== null && late < 0.07, `speed ${speed}: ${late} s late`);
+  }
+});
+
+test('Delay holds the picture and the beats back by the same time', () => {
+  const buf = new SignalBuffer();
+  let end = 0;
+  for (let f = 0; f < 200; f++) {
+    buf.write(new Float32Array(480), new Float32Array(480));
+    [, end] = buf.advance(0.01, 200);
+  }
+  assert.ok(Math.abs((buf.w - end) / 48000 - 0.225) < 0.01);
+  const d = new BandDelay(), seen = [];
+  for (let f = 0; f < 60; f++) if (d.next({ bass: 0, beat: 0, hit: f === 10 ? 1 : 0 }, f / 100, 200).hit) seen.push(f);
+  assert.deepEqual(seen.map((x) => Math.abs(x - 30) <= 1), [true]);
+});

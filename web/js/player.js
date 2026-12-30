@@ -1,7 +1,7 @@
 // Playback state and control: the in-browser Web Playback SDK device, or any
 // other Spotify Connect device, behind one interface.
 
-import { api } from './api.js';
+import { api, rateLimitedFor } from './api.js';
 import { getToken, isLoggedIn } from './auth.js';
 import { clamp } from './util.js';
 
@@ -41,6 +41,7 @@ export function normTrack(t, albumImages) {
     name: t.name || 'Unknown',
     artists: (t.artists || []).map((a) => a.name).join(', ') || t.show?.name || '',
     album: t.album?.name || t.show?.name || '',
+    albumRef: t.album?.id ? t.album : null, // enough to open the album's page
     art: pickArt(images),
     thumb: pickThumb(images),
     duration: t.duration_ms || 0,
@@ -121,8 +122,10 @@ export class Player extends EventTarget {
   async poll() {
     clearTimeout(this.timer);
     if (!isLoggedIn()) return; // session ended: stop polling
+    const gen = (this.pollGen = (this.pollGen || 0) + 1);
     try {
       const d = await api('/me/player', { query: { additional_types: 'episode' } });
+      if (gen !== this.pollGen) return; // a newer poll or a button press has overtaken this answer
       if (!d || !d.device) {
         // Spotify briefly reports "no device" during transfers; clear only if it persists.
         this.empties = (this.empties || 0) + 1;
@@ -132,9 +135,24 @@ export class Player extends EventTarget {
         this.applyRemote(d);
       }
     } catch (e) {
+      if (gen !== this.pollGen) return;
       if (e.status !== 401) console.warn('poll', e);
     }
-    this.schedule(document.hidden ? 15000 : this.isLocal ? 6000 : 2500);
+    this.schedule(this.nextPoll());
+  }
+
+  /** Until the next poll: a steady beat, but look right after the song should end, and respect rate limits. */
+  nextPoll() {
+    const wait = rateLimitedFor();
+    if (wait) return wait + 250;
+    // Playing in this browser, the SDK reports every change itself; polling only catches the odd leftover.
+    let ms = document.hidden ? 15000 : this.isLocal ? 15000 : 2500;
+    const s = this.state;
+    if (s.track && !s.paused && !this.isLocal && s.duration) {
+      const left = s.duration - this.position;
+      if (left > 0) ms = Math.min(ms, Math.max(1000, left + 250));
+    }
+    return ms;
   }
 
   applyRemote(d) {
@@ -231,6 +249,9 @@ export class Player extends EventTarget {
   }
 
   async run(local, remote, optimistic) {
+    // An answer already on its way describes the state before this press: drop it.
+    const gen = (this.pollGen = (this.pollGen || 0) + 1);
+    clearTimeout(this.timer);
     if (optimistic) this.set(optimistic);
     try {
       if (this.isLocal && this.sdk && local) await local(this.sdk);
@@ -238,7 +259,7 @@ export class Player extends EventTarget {
     } catch (e) {
       this.emit('error', e);
     }
-    setTimeout(() => this.poll(), 700);
+    if (gen === this.pollGen) this.schedule(700); // otherwise a newer press or poll does it
   }
 
   togglePlay() {
@@ -249,10 +270,11 @@ export class Player extends EventTarget {
       return;
     }
     const pos = this.position;
+    const wasPaused = s.paused; // run() updates the state before it sends the command
     return this.run(
       (p) => p.togglePlay(),
-      () => api(s.paused ? '/me/player/play' : '/me/player/pause', { method: 'PUT' }),
-      { paused: !s.paused, position: pos, at: performance.now() }
+      () => api(wasPaused ? '/me/player/play' : '/me/player/pause', { method: 'PUT' }),
+      { paused: !wasPaused, position: pos, at: performance.now() }
     );
   }
 
@@ -326,6 +348,31 @@ export class Player extends EventTarget {
       }
     }
     setTimeout(() => this.poll(), 700);
+    return true;
+  }
+
+  /** Add a song after the current one. Resolves to whether Spotify took it. */
+  async queue(uri) {
+    try {
+      await api('/me/player/queue', { method: 'POST', query: { uri, device_id: this.state.deviceId || this.localId } });
+      return true;
+    } catch (e) {
+      this.emit('error', e);
+      return false;
+    }
+  }
+
+  /** Skip n songs ahead. Spotify can't jump within the queue, and replacing it would lose the rest. */
+  async skip(n) {
+    this.activate();
+    try {
+      for (let i = 0; i < n; i++) await api('/me/player/next', { method: 'POST' });
+    } catch (e) {
+      this.emit('error', e);
+      return false;
+    } finally {
+      setTimeout(() => this.poll(), 700);
+    }
     return true;
   }
 

@@ -45,6 +45,12 @@ function loadToken() {
 let tok = loadToken();
 let refreshing = null;
 
+// Another Phosphor tab refreshed, signed in or signed out: use its token, because Spotify may
+// retire a refresh token once it has been used.
+globalThis.addEventListener?.('storage', (e) => {
+  if (e.key === KEY || e.key === null) tok = loadToken();
+});
+
 export const isLoggedIn = () => !!(tok && (tok.refresh || tok.access));
 
 function store(d) {
@@ -111,8 +117,13 @@ export async function handleCallback() {
 
 export function refresh() {
   if (refreshing) return refreshing;
-  refreshing = (async () => {
+  // One tab refreshes at a time; the others wait and then find the new token in storage.
+  const exclusive = (fn) => (globalThis.navigator?.locks ? navigator.locks.request('phosphor.refresh', fn) : fn());
+  const stale = tok?.access;
+  refreshing = exclusive(async () => {
+    tok = loadToken();
     if (!tok?.refresh) throw new Error('Not logged in');
+    if (tok.access !== stale && Date.now() < tok.expires - 60_000) return;
     const res = await fetch(TOKEN_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -127,7 +138,7 @@ export function refresh() {
       throw new Error(d.error_description || `token refresh failed (${res.status})`);
     }
     store(d);
-  })().finally(() => {
+  }).finally(() => {
     refreshing = null;
   });
   return refreshing;
